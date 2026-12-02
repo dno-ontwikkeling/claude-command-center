@@ -4,12 +4,12 @@ import { els } from './dom.js';
 import { state, agents, dormant, onAgentsChanged } from './state.js';
 import { openMenu, confirmDialog } from './modals.js';
 import { ICONS } from './icons.mjs';
-import { groupDocs, filterDocs, docsSignature, buildFrame, newestDoc } from './docs-view.mjs';
+import { groupDocs, filterDocs, docsSignature, buildFrame, newestDoc, docLabel, archiveKey } from './docs-view.mjs';
 import { openFoldersDialog } from './docs-folders.js';
 
 // ---------------------------------------------------------------------------
-// Docs panel — the docs in the active agent's configured folders (plans and
-// reviews unless the project says otherwise), rendered in a sandboxed iframe
+// Docs panel — the docs in the active agent's configured folders (the workflow
+// features under .workflow/ unless the project says otherwise), rendered in a sandboxed iframe
 // on the stage's right edge. Opens only on a user click; polls once a second
 // while open so edits show up live. The ⋮ menu archives, restores, opens (in
 // VS Code or the browser), reveals or trashes the shown doc and edits the
@@ -113,8 +113,8 @@ async function showDoc(rel) {
   currentRel = rel;
   currentStamp = entry ? `${entry.mtimeMs}|${entry.size}` : '';
   remembered.set(c, rel);
-  if (entry?.archived) expanded.add(entry.folder); // keep the shown doc visible in the picker
-  els.docsPickerLabel.textContent = baseName(rel);
+  if (entry?.archived) expanded.add(archiveKey(entry)); // keep the shown doc visible in the picker
+  els.docsPickerLabel.textContent = entry ? docLabel(entry) : baseName(rel);
   renderPicker();
   let res;
   try {
@@ -195,7 +195,7 @@ function renderPicker() {
       li.setAttribute('aria-selected', String(d.rel === currentRel));
       const name = document.createElement('span');
       name.className = 'docs-name';
-      name.textContent = baseName(d.rel);
+      name.textContent = g.archived ? docLabel(d) : baseName(d.rel); // archived features share one section: name the feature
       const when = document.createElement('span');
       when.className = 'docs-age';
       when.textContent = age(d.mtimeMs);
@@ -394,9 +394,10 @@ async function runAction(action) {
 
 async function confirmTrash() {
   if (!currentRel) return;
+  const entry = currentEntry();
   const ok = await confirmDialog(
     'Move to Recycle Bin',
-    `Move ${baseName(currentRel)} to the Recycle Bin? You can restore it from there.`,
+    `Move ${entry ? docLabel(entry) : baseName(currentRel)} to the Recycle Bin? You can restore it from there.`,
     { okLabel: 'Move to Recycle Bin', danger: true }
   );
   if (ok) runAction('trash');
@@ -503,6 +504,48 @@ export function syncDocsPanel() {
     dir = a.dir;
     expanded.clear();
     loadFolder();
+  }
+}
+
+const NOT_IN_FOLDERS =
+  "This project's Docs folders don't include this feature's document. Add Workflow features " +
+  '(.workflow/*) and the .md file type under Folders… to open feature docs.';
+
+/**
+ * Open the panel on one doc of the active agent (the stage bar's Feature
+ * segment). When the folder config does not list `rel` it says so and leaves
+ * the panel as it was: no other doc is shown in its place.
+ * @param {string} rel
+ */
+export async function openDocAt(rel) {
+  const a = activeAgent();
+  if (!a || !rel || dashboardShown()) return;
+  const c = a.cwd;
+  const d = a.dir;
+  let res;
+  try {
+    res = await window.api.listDocs(c, d);
+  } catch {
+    res = EMPTY_LIST;
+  }
+  if (activeAgent() !== a || dashboardShown()) return; // switched meanwhile
+  if (!isDocList(res) || !res.docs.some((x) => x.rel === rel)) {
+    await confirmDialog('Docs', NOT_IN_FOLDERS, { alert: true });
+    return;
+  }
+  remembered.set(c, rel);
+  if (!open) {
+    setOpen(true); // loadFolder shows the remembered doc
+  } else if (cwd !== c) {
+    cwd = c;
+    dir = d;
+    expanded.clear();
+    loadFolder();
+  } else {
+    ++listReq; // drop a poll that started before this list
+    applyList(res);
+    showEmpty(false);
+    if (rel !== currentRel) showDoc(rel);
   }
 }
 

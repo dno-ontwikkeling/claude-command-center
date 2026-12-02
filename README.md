@@ -22,22 +22,55 @@ with a status dot that reflects what the agent is doing right now.
   - `idle` — turn finished, waiting for you
   - `dead` — session ended
 - **Docs panel** — a **Docs** button in the stage bar opens a panel beside the
-  terminal with the active agent's docs (`.md` and `.html`), newest first. Pick
-  one from the dropdown (type to filter); edits and new files show up within
-  about a second. Desktop only.
-  - **Folders** — `plans/` and `reviews/` by default. **⋮ → Folders…** picks
-    other folders per project or workspace (for example `docs`, or the project
-    root for `README.md` and friends); every worktree of the project uses the
-    same list. Each folder's `archive/` is listed as a collapsed **Archived**
-    group. The list is stored with the project in the app, so forgetting the
-    project removes it; nothing is written into your repo.
+  terminal with the active agent's docs (`.md` and `.html`). Pick one from the
+  dropdown (type to filter; the filter also matches a feature's slug); edits
+  and new files show up within about a second. Desktop only.
+  - **Folders** — `.workflow/*` by default (shown as **Workflow features** in
+    the folder list): one group per feature folder `.workflow/<slug>/` (a
+    folder holding `spec.md` or `plan.md`; `archive`, `state`, `memory`,
+    `views` and `yagni` are not features), newest first, then one **Archived**
+    section listing `<slug>/<file>`. `plans/` and `reviews/` are no longer
+    listed by default; add them under **⋮ → Folders…** to see them again.
+    Folders… picks other folders per project or workspace (for example `docs`,
+    or the project root for `README.md` and friends); every worktree of the
+    project uses the same list. Any other folder's `archive/` is listed as a
+    collapsed **Archived** group. The list is stored with the project in the
+    app, so forgetting the project removes it; nothing is written into your
+    repo.
   - **Actions** on the shown doc (**⋮**): **Archive** (move into the folder's
-    `archive/`) / **Restore**, **Open in VS Code**, **Open in browser**,
+    `archive/`; for a feature, the whole feature folder moves to
+    `.workflow/archive/<slug>/`) / **Restore** (moves it back under a free
+    name), **Open in VS Code**, **Open in browser**,
     **Show in Explorer**, and **Move to Recycle Bin** (asks first). A name
     clash gets a ` (2)` suffix; nothing is ever overwritten or permanently
     deleted. **Open in browser** opens an `.html` doc as is; a `.md` or `.txt`
     doc is first rendered to a page in `%TEMP%\command-center-docs` (one page
     per doc, replaced on each open, never cleaned up).
+- **Tracked feature and phase at a glance** — each session tracks one feature
+  of the workflow plugin (0.22.0 or later, which writes
+  its docs to `.workflow/<slug>/` with a `Phase:` line), so a row shows where
+  the work stands without opening the terminal.
+  - **Row** — every row reads `<label> · <phase> n/m`: the phase is the
+    `Phase:` line of `plan.md` (else `spec.md`) and n/m the ticked/total
+    checkboxes under plan.md's `## Steps`. When the branch's last `/` segment
+    is not the slug, the slug is added (`<label> · foo work 4/9`). Nothing extra
+    shows for phase `done`, no tracked feature, or a missing or archived
+    feature. It updates within about a second (a watcher on
+    `<folder>/.workflow`).
+  - **Choosing the feature** — a desktop start (worktree picker, Create branch,
+    sidebar **+**, dashboard New agent or create workspace) asks **Track
+    feature** when the folder has features: each feature with its phase, **New**
+    (the default) or **None**; Escape starts nothing. A folder without features
+    uses New. New pins the first feature whose `spec.md` or `plan.md` is
+    created after the session started (2 s slack). `/cc-manage` passes the
+    feature itself (an existing one, or New). Phone starts and `/command`
+    spawns without `feature` track None. **Track feature…** in a live or
+    sleeping row's menu changes or clears it; the choice survives Sleep,
+    Resume and restarts.
+  - **Stage bar** — its **Feature** segment shows the active agent's slug and
+    phase; click it to open that feature's `plan.md` (else `spec.md`) in the
+    Docs panel. If the project's Docs folders don't include `.workflow/*`, an
+    alert says so.
 - **Default folders** — Settings → General has a **Worktrees folder** and a
   **Workspaces folder**. "Create branch" in the worktree picker then opens at
   `<Worktrees folder>/<repo>`, and New workspace opens at the Workspaces
@@ -53,6 +86,11 @@ with a status dot that reflects what the agent is doing right now.
     workflow command starts it (`/workflow:brainstorm`, `/workflow:plan`,
     `/workflow:auto`, or any other skill you name; without the workflow
     plugin it picks the skill itself). Nothing is created before you approve.
+    Sessions continuing an existing feature get its feature folder copied
+    into the new worktree (never overwriting; kept out of `git status` via
+    `info/exclude`). Local-mode docs (`.workflow/` not committed) are deleted
+    with their worktree (**Forget** with delete, `/cc-clean-worktrees`); set
+    the workflow plugin's `docs: committed` to keep them.
   - **`/cc-clean-worktrees`** lists every folder under the Worktrees folder as
     merged, idle (no commits for 14 days, or the number you pass), orphaned or
     keep, flags dirty and unpushed ones, and after you confirm removes their
@@ -98,11 +136,14 @@ has those, so a session you open yourself can't call it. Three ops:
 
 - **`config`** — the default folders, the registered projects (with each
   repo's default branch) and workspaces, and the agents (live and sleeping).
-- **`spawn`** `{ dir, cwd, prompt }` — start a session in the background (the
+- **`spawn`** `{ dir, cwd, prompt, feature? }` — start a session in the background (the
   desktop's active terminal doesn't switch) in a worktree of a registered
   project (or the project's own folder), in a registered workspace, or in an
   existing direct child of the Workspaces folder, which is then registered as a
   workspace. Anything else is refused. The prompt is at most 8,000 characters.
+  `feature` is optional: `{"slug": "<slug>"}` makes the session track that
+  feature folder, `{"new": true}` the feature its own brainstorm or plan creates;
+  without it the session tracks None. The reply names the tracked feature.
 - **`forget`** `{ cwd, removeWorktree?, deleteBranch?, force? }` — stop every
   session in a folder, take them off the sidebar and optionally remove the
   worktree and delete its branch. Refused, before anything is stopped, for a

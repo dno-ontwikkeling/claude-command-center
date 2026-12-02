@@ -98,7 +98,7 @@ function setup(over = {}) {
 test('OPS lists the three ops and ARG_SCHEMA covers each', () => {
   assert.deepEqual([...OPS].sort(), ['config', 'forget', 'spawn']);
   for (const op of OPS) assert.ok(ARG_SCHEMA[op], op);
-  assert.deepEqual(Object.keys(ARG_SCHEMA.spawn).sort(), ['cwd', 'dir', 'prompt']);
+  assert.deepEqual(Object.keys(ARG_SCHEMA.spawn).sort(), ['cwd', 'dir', 'feature', 'prompt']);
   assert.deepEqual(Object.keys(ARG_SCHEMA.forget).sort(), ['cwd', 'deleteBranch', 'force', 'removeWorktree']);
 });
 
@@ -249,6 +249,79 @@ test('spawn continues when setting trust fails, and logs it', async () => {
   await run('a1', 'spawn', { dir: repo, cwd: wtOther, prompt: 'x' });
   assert.equal(calls.renderer.length, 1);
   assert.ok(calls.logs.some((l) => l[0] === 'warn' && /trust/i.test(l.join(' '))));
+});
+
+// ---- spawn: tracked feature --------------------------------------------------
+
+const BAD_SLUGS = [
+  '', 'x'.repeat(81), 'a/b', 'a\b', 'a<b', 'a>b', 'a:b', 'a"b', 'a|b', 'a?b', 'a*b', 'a b',
+  '.hidden', 'trail.', 'trail ', '..', '.',
+  'archive', 'ARCHIVE', 'State', 'memory', 'Views', 'yagni',
+  'CON', 'nul', 'COM1', 'lpt9', 'con.txt',
+];
+
+test('spawn with feature {"slug"} passes it to the renderer and names it in the reply and the log', async () => {
+  const { run, calls } = setup();
+  const r = await run('a1', 'spawn', { dir: repo, cwd: wtOther, prompt: 'x', feature: { slug: 'foo' } });
+  assert.deepEqual(r, { id: 'new1', dir: repo, cwd: wtOther, kind: 'project', feature: { slug: 'foo' } });
+  assert.deepEqual(calls.renderer[0].args, { dir: repo, cwd: wtOther, prompt: 'x', kind: 'project', feature: { slug: 'foo' } });
+  const info = calls.logs.find((l) => l[0] === 'info').join(' ');
+  assert.match(info, /feature foo/);
+});
+
+test('spawn with feature {"new": true} passes it to the renderer and names it in the reply and the log', async () => {
+  const { run, calls } = setup();
+  const r = await run('a1', 'spawn', { dir: repo, cwd: wtOther, prompt: 'x', feature: { new: true } });
+  assert.deepEqual(r, { id: 'new1', dir: repo, cwd: wtOther, kind: 'project', feature: { new: true } });
+  assert.deepEqual(calls.renderer[0].args, { dir: repo, cwd: wtOther, prompt: 'x', kind: 'project', feature: { new: true } });
+  assert.match(calls.logs.find((l) => l[0] === 'info').join(' '), /feature new/);
+});
+
+test('spawn without feature sends the renderer exactly dir, cwd, prompt and kind, and logs no feature', async () => {
+  const { run, calls } = setup();
+  const r = await run('a1', 'spawn', { dir: repo, cwd: wtOther, prompt: 'x' });
+  assert.equal('feature' in r, false);
+  assert.deepEqual(Object.keys(calls.renderer[0].args).sort(), ['cwd', 'dir', 'kind', 'prompt']);
+  assert.doesNotMatch(calls.logs.find((l) => l[0] === 'info').join(' '), /feature/);
+});
+
+test('spawn with feature works for a workspace target too', async () => {
+  const { run, calls } = setup();
+  await run('a1', 'spawn', { dir: wsKnown, cwd: wsKnown, prompt: 'x', feature: { new: true } });
+  assert.deepEqual(calls.renderer[0].args.feature, { new: true });
+});
+
+test('spawn refuses every invalid slug before the trust write and the renderer call', async () => {
+  for (const slug of BAD_SLUGS) {
+    const { run, calls } = setup();
+    await assert.rejects(run('a1', 'spawn', { dir: repo, cwd: wtOther, prompt: 'x', feature: { slug } }), /feature/i, JSON.stringify(slug));
+    assert.equal(calls.renderer.length, 0, JSON.stringify(slug));
+    assert.equal(calls.trust.length, 0, JSON.stringify(slug));
+    assert.deepEqual(calls.registered, [], JSON.stringify(slug));
+  }
+});
+
+test('spawn refuses other feature shapes and extra keys before anything happens', async () => {
+  const shapes = [
+    null, 'foo', 5, true, [], [{ slug: 'foo' }], {},
+    { new: false }, { new: 'true' }, { new: 1 }, { new: null },
+    { slug: 5 }, { slug: null }, { slug: ['foo'] }, { slug: undefined },
+    { slug: 'foo', new: true }, { slug: 'foo', extra: 1 }, { new: true, extra: 1 }, { other: 1 },
+    { mode: 'slug', slug: 'foo' },
+  ];
+  for (const feature of shapes) {
+    const { run, calls } = setup();
+    await assert.rejects(run('a1', 'spawn', { dir: repo, cwd: wtOther, prompt: 'x', feature }), /feature/i, JSON.stringify(feature));
+    assert.equal(calls.renderer.length, 0, JSON.stringify(feature));
+    assert.equal(calls.trust.length, 0, JSON.stringify(feature));
+  }
+});
+
+test('spawn refuses a feature on a new workspace before registering it', async () => {
+  const { run, calls } = setup();
+  await assert.rejects(run('a1', 'spawn', { dir: wsScratch, cwd: wsScratch, prompt: 'x', feature: { slug: 'a/b' } }), /feature/i);
+  assert.deepEqual(calls.registered, []);
+  assert.equal(calls.renderer.length, 0);
 });
 
 // ---- forget ----------------------------------------------------------------

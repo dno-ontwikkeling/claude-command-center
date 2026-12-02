@@ -63,6 +63,14 @@ const api = {
   setWatchDirs: (dirs) => ipcRenderer.send('watch:set', dirs),
   onGitChanged: (cb) => ipcRenderer.on('git:changed', (_e, payload) => cb(payload)),
 
+  // workflow phase at a glance: features of a folder's .workflow/, one
+  // feature's phase and step count, the first feature created since a time.
+  // `dir` is the owning project/workspace; each resolves to null when refused.
+  workflowFeatures: (dir, cwd) => ipcRenderer.invoke('workflow:features', { dir, cwd }),
+  workflowPhase: (dir, cwd, slug) => ipcRenderer.invoke('workflow:phase', { dir, cwd, slug }),
+  workflowPin: (dir, cwd, since) => ipcRenderer.invoke('workflow:pin', { dir, cwd, since }),
+  onWorkflowChanged: (cb) => ipcRenderer.on('workflow:changed', (_e, payload) => cb(payload)),
+
   // agents
   spawn: (id, cwd, opts) => ipcRenderer.invoke('agent:spawn', { id, cwd, opts }),
   // Restart in place (same id) with new opts; resolves true once running.

@@ -3,7 +3,8 @@
 import { els } from './dom.js';
 import { state, agents } from './state.js';
 import { confirmDialog, openMenu } from './modals.js';
-import { syncDocsPanel } from './docs-panel.js';
+import { syncDocsPanel, openDocAt } from './docs-panel.js';
+import { phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './agent-git.mjs';
 
 // ---------------------------------------------------------------------------
 // Stage toolbar — shows the active agent's branch and per-agent actions
@@ -16,7 +17,35 @@ import { syncDocsPanel } from './docs-panel.js';
 // shared button state, and updateStageBar won't re-enable a running button.
 const gitInFlight = new Set();
 
+// The feature the active agent tracks, from the phase cache (never fetched
+// here): null when it tracks none or the cache has nothing to open.
+function activeFeature() {
+  const a = state.activeId && agents.get(state.activeId);
+  const slug = trackedSlug(a);
+  return slug ? phaseCache.get(phaseKey(a.cwd, slug)) || null : null;
+}
+
+function updateFeatureSeg() {
+  const f = activeFeature();
+  els.sbFeatureSeg.hidden = !f;
+  if (!f) return;
+  const rest = [];
+  if (f.phase) rest.push(f.phase);
+  if (typeof f.total === 'number' && f.total > 0) rest.push(`${f.done ?? 0}/${f.total}`);
+  const text = rest.length ? `${f.slug} · ${rest.join(' ')}` : f.slug;
+  els.sbFeature.textContent = text;
+  els.sbFeature.title = `${text}: open the feature's plan in Docs`;
+}
+
+// agent-git.mjs imports this module, so the subscription waits for the first
+// call (module init has finished by then) instead of running at top level.
+let phaseSubscribed = false;
+
 export function updateStageBar() {
+  if (!phaseSubscribed) {
+    phaseSubscribed = true;
+    onPhaseChanged(updateFeatureSeg);
+  }
   syncDocsPanel(); // close or reload the docs panel for the newly active agent
   const a = state.activeId && agents.get(state.activeId);
   if (!a) {
@@ -50,6 +79,7 @@ export function updateStageBar() {
     del.textContent = `−${d.removed}`;
     els.sbChanges.replaceChildren(add, ' ', del);
   }
+  updateFeatureSeg();
   // git actions only make sense on a real branch (worktree / repo checkout).
   const noGit = !a.branch;
   els.sbFetch.disabled = noGit || gitInFlight.has('fetch');
@@ -180,6 +210,10 @@ els.sbEditorCaret.addEventListener('click', (ev) => {
 els.sbFetch.addEventListener('click', () => runGit('fetch', 'Fetch'));
 els.sbPull.addEventListener('click', () => runGit('pull', 'Pull'));
 els.sbFind.addEventListener('click', () => openSearch());
+els.sbFeature.addEventListener('click', () => {
+  const f = activeFeature();
+  if (f && f.rel) openDocAt(f.rel);
+});
 
 // ---------------------------------------------------------------------------
 // Find-in-terminal — drives the active agent's SearchAddon.

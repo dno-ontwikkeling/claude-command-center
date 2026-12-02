@@ -2,8 +2,8 @@
 
 // ---------------------------------------------------------------------------
 // Project docs for the docs viewer panel: list and read the doc files in a
-// project's configured folders (<cwd>/plans and <cwd>/reviews by default) with
-// its configured extensions (.md and .html by default, .txt optional). No
+// project's configured folders (one folder per workflow feature under
+// <cwd>/.workflow by default) with its configured extensions (.md and .html by default, .txt optional). No
 // electron dependency (fs/path only) so it can be unit tested under
 // `node --test` (see test/docs.test.js). main.js exposes listDocs/readDoc over
 // IPC. readDoc never throws and only ever reads direct children of the
@@ -21,6 +21,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { marked } = require('marked');
+const { isValidSlug } = require('./workflowphase');
 
 // File types the viewer can render, and the ones listed when a project has no
 // docExts of its own.
@@ -30,8 +31,15 @@ const MAX_DOC_BYTES = 2 * 1024 * 1024;
 const MAX_PER_DIR = 500;
 const MAX_TOTAL = 1000;
 
+// The folder entry that stands for every feature folder under .workflow/:
+// .workflow/<slug>/ (live) and .workflow/archive/<slug>/ (archived).
+const WORKFLOW_TOKEN = '.workflow/*';
+const WORKFLOW_DIR = '.workflow';
+// A feature has at least one of these files directly inside its folder.
+const FEATURE_MARKERS = Object.freeze(['spec.md', 'plan.md']);
+
 // Folders shown when a project has no docFolders of its own.
-const DEFAULT_FOLDERS = Object.freeze(['plans', 'reviews']);
+const DEFAULT_FOLDERS = Object.freeze([WORKFLOW_TOKEN]);
 const MAX_FOLDERS = 20;
 
 const DEFAULT_CONFIG = Object.freeze({ folders: DEFAULT_FOLDERS, exts: DEFAULT_EXTS });
@@ -40,7 +48,9 @@ const DEFAULT_CONFIG = Object.freeze({ folders: DEFAULT_FOLDERS, exts: DEFAULT_E
 // record). Entries are relative to the project, '/' separated, '.' for the root.
 // Anything that could leave the project is rejected, as is a folder named
 // `archive`: each folder's archive/ is listed automatically, so allowing it as
-// a folder of its own would list the same files twice. Never throws.
+// a folder of its own would list the same files twice. `*` is only allowed as
+// the whole token `.workflow/*`, and then `.workflow` and `.workflow/<x>`
+// cannot be listed next to it (they would list the same files twice). Never throws.
 // Returns { ok: true, folders } or { ok: false, error }.
 function normalizeFolders(input) {
   if (!Array.isArray(input)) return { ok: false, error: 'Folders must be a list' };
@@ -48,7 +58,11 @@ function normalizeFolders(input) {
   const seen = new Set();
   for (const raw of input) {
     if (typeof raw !== 'string') return { ok: false, error: 'Invalid folder' };
-    const f = raw.trim().replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\.\//, '') || '.';
+    let f = raw.trim().replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\.\//, '') || '.';
+    if (f.includes('*')) {
+      if (f.toLowerCase() !== WORKFLOW_TOKEN) return { ok: false, error: `Only ${WORKFLOW_TOKEN} may contain *: ${raw}` };
+      f = WORKFLOW_TOKEN;
+    }
     const segs = f.split('/');
     const escapes =
       f.startsWith('/') ||
@@ -65,6 +79,15 @@ function normalizeFolders(input) {
     out.push(f);
   }
   if (out.length > MAX_FOLDERS) return { ok: false, error: `At most ${MAX_FOLDERS} folders` };
+  if (out.includes(WORKFLOW_TOKEN)) {
+    const clash = out.find((f) => {
+      const l = f.toLowerCase();
+      return f !== WORKFLOW_TOKEN && (l === WORKFLOW_DIR || l.startsWith(`${WORKFLOW_DIR}/`));
+    });
+    if (clash) {
+      return { ok: false, error: `${clash} is already listed by ${WORKFLOW_TOKEN}` };
+    }
+  }
   return { ok: true, folders: out.length ? out : [...DEFAULT_FOLDERS] };
 }
 
@@ -146,39 +169,131 @@ function relFor(folder, archived, name) {
   return [folder === '.' ? '' : folder, archived ? 'archive' : '', name].filter(Boolean).join('/');
 }
 
+// A feature slug is a folder name under .workflow/ that passes the one shared
+// slug rule (workflowphase.isValidSlug): no dot-folders, reserved names, path
+// separators, Windows-illegal characters or device names.
+const isFeatureSlug = isValidSlug;
+
+// Real path of `<parentReal>/<name>` when it is a real child directory of
+// `parentReal` under that very name (any case), else null. A junction or
+// symlink there that points elsewhere, even to a sibling, is refused.
+async function childReal(parentReal, name) {
+  const real = await fs.promises.realpath(path.join(parentReal, name));
+  const rel = path.relative(parentReal, real);
+  if (rel === '' || rel.includes(path.sep) || rel.includes('/') || path.isAbsolute(rel)) return null;
+  return rel.toLowerCase() === name.toLowerCase() ? real : null;
+}
+
+// True when `dir` directly holds a regular spec.md or plan.md.
+async function isFeatureDir(dir) {
+  for (const marker of FEATURE_MARKERS) {
+    try {
+      if ((await fs.promises.stat(path.join(dir, marker))).isFile()) return true;
+    } catch {
+      // missing: try the next one
+    }
+  }
+  return false;
+}
+
+// Child directories of `parentReal` that pass `ok(name)` and are real children
+// (see childReal), as { name, dir }. Unreadable or missing parent gives [].
+async function realChildDirs(parentReal, ok) {
+  let entries;
+  try {
+    entries = await fs.promises.readdir(parentReal, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const e of entries) {
+    if (!e.isDirectory() || !ok(e.name)) continue;
+    try {
+      const dir = await childReal(parentReal, e.name);
+      if (dir) out.push({ name: e.name, dir });
+    } catch {
+      // vanished or broken link: skip
+    }
+  }
+  return out;
+}
+
+// The directories behind the `.workflow/*` token: each live feature folder
+// (.workflow/<slug>, with a spec.md or plan.md) and each archived one
+// (.workflow/archive/<slug>), as scan targets. `.workflow` or `archive` linking
+// outside gives nothing.
+async function workflowTargets(cwd) {
+  const targets = [];
+  let root;
+  let wf;
+  try {
+    root = await fs.promises.realpath(cwd);
+    wf = await childReal(root, WORKFLOW_DIR);
+  } catch {
+    return targets;
+  }
+  if (!wf) return targets;
+  for (const { name, dir } of await realChildDirs(wf, isFeatureSlug)) {
+    if (await isFeatureDir(dir)) {
+      targets.push({ dir, folder: `${WORKFLOW_DIR}/${name}`, archived: false, prefix: `${WORKFLOW_DIR}/${name}` });
+    }
+  }
+  let archive = null;
+  try {
+    archive = await childReal(wf, 'archive');
+  } catch {
+    // no archive yet
+  }
+  if (archive) {
+    for (const { name, dir } of await realChildDirs(archive, isFeatureSlug)) {
+      targets.push({ dir, folder: `${WORKFLOW_DIR}/${name}`, archived: true, prefix: `${WORKFLOW_DIR}/archive/${name}` });
+    }
+  }
+  return targets;
+}
+
 // All files with a configured extension directly inside each folder and
 // inside its archive/, newest first. Never recursive, so '.' lists root files
-// only. Missing or unreadable folders contribute nothing. Capped per directory
-// and in total: the panel polls this once a second.
+// only. The `.workflow/*` token stands for every feature folder (see
+// workflowTargets). Missing or unreadable folders contribute nothing. Capped
+// per directory; the newest MAX_TOTAL of everything found are returned (the
+// panel polls this once a second).
 async function listDocs(cwd, cfg = DEFAULT_CONFIG) {
   const { folders, exts } = cfg;
-  const out = [];
+  const targets = [];
   for (const folder of folders) {
+    if (folder === WORKFLOW_TOKEN) {
+      targets.push(...(await workflowTargets(cwd)));
+      continue;
+    }
     for (const archived of [false, true]) {
-      const dir = path.join(cwd, relFor(folder, archived, ''));
-      let entries;
+      targets.push({ dir: path.join(cwd, relFor(folder, archived, '')), folder, archived, prefix: relFor(folder, archived, '') });
+    }
+  }
+  const out = [];
+  for (const { dir, folder, archived, prefix } of targets) {
+    let entries;
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    let n = 0;
+    for (const e of entries) {
+      if (n >= MAX_PER_DIR) break;
+      if (e.isDirectory() || !exts.includes(path.extname(e.name).toLowerCase())) continue;
       try {
-        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        const st = await fs.promises.stat(path.join(dir, e.name));
+        if (!st.isFile()) continue;
+        out.push({ rel: prefix ? `${prefix}/${e.name}` : e.name, folder, archived, mtimeMs: st.mtimeMs, size: st.size });
+        n++;
       } catch {
-        continue;
-      }
-      let n = 0;
-      for (const e of entries) {
-        if (n >= MAX_PER_DIR || out.length >= MAX_TOTAL) break;
-        if (e.isDirectory() || !exts.includes(path.extname(e.name).toLowerCase())) continue;
-        try {
-          const st = await fs.promises.stat(path.join(dir, e.name));
-          if (!st.isFile()) continue;
-          out.push({ rel: relFor(folder, archived, e.name), folder, archived, mtimeMs: st.mtimeMs, size: st.size });
-          n++;
-        } catch {
-          // vanished or broken symlink: skip
-        }
+        // vanished or broken symlink: skip
       }
     }
   }
   out.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return out;
+  return out.length > MAX_TOTAL ? out.slice(0, MAX_TOTAL) : out;
 }
 
 // True when `child` is `parent` itself or lives beneath it.
@@ -191,11 +306,14 @@ const OUTSIDE = 'File is outside the docs folders';
 
 // The one path guard. Every read and every action resolves `rel` here first.
 // `rel` must be '<folder>/<name>' or '<folder>/archive/<name>' for a configured
-// folder ('<name>' / 'archive/<name>' for '.'), with a configured extension. Real
-// paths must nest: the folder inside cwd, the archive/ inside the folder, the
-// file inside its directory, so no symlink or junction anywhere on the way can
-// lead out. Returns { ok: true, file, folder, archived, name, folderReal } or
-// { ok: false, error }. Never throws.
+// folder ('<name>' / 'archive/<name>' for '.'), with a configured extension, or,
+// when the `.workflow/*` token is configured, '.workflow/<slug>/<name>' or
+// '.workflow/archive/<slug>/<name>' for a feature slug (see isFeatureSlug).
+// Real paths must nest: the folder inside cwd, the archive/ inside the folder,
+// the file inside its directory, so no symlink or junction anywhere on the way
+// can lead out. Returns { ok: true, file, folder, archived, name, folderReal }
+// ('.workflow/<slug>' docs also carry `slug`, and their folderReal is the
+// feature folder, live or archived) or { ok: false, error }. Never throws.
 async function resolveDoc(cwd, cfg = DEFAULT_CONFIG, rel) {
   const { folders, exts } = cfg;
   try {
@@ -208,6 +326,9 @@ async function resolveDoc(cwd, cfg = DEFAULT_CONFIG, rel) {
     }
     if (!exts.includes(path.extname(name).toLowerCase())) {
       return { ok: false, error: `Only ${exts.join(', ')} files can be opened` };
+    }
+    if (folders.includes(WORKFLOW_TOKEN) && parts[0] === WORKFLOW_DIR) {
+      return await resolveFeatureDoc(cwd, parts, name);
     }
     let folder = folders.find((f) => f === (parts.join('/') || '.'));
     let archived = false;
@@ -229,6 +350,37 @@ async function resolveDoc(cwd, cfg = DEFAULT_CONFIG, rel) {
     if (e && e.code === 'ENOENT') return { ok: false, error: `${path.basename(String(rel))} no longer exists` };
     return { ok: false, error: (e && e.message) || 'Could not open file' };
   }
+}
+
+// resolveDoc for a path under .workflow/ when the token is configured. `parts`
+// are the directory segments of the rel path (parts[0] is '.workflow'). Only
+// .workflow/<slug>/<name> and .workflow/archive/<slug>/<name> pass; anything
+// else (reserved or dot folders, deeper folders, a doc without a slug) is
+// outside. May throw fs errors; resolveDoc reports them.
+async function resolveFeatureDoc(cwd, parts, name) {
+  let slug;
+  let archived = false;
+  if (parts.length === 2) slug = parts[1];
+  else if (parts.length === 3 && parts[1].toLowerCase() === 'archive') {
+    slug = parts[2];
+    archived = true;
+  }
+  if (!isFeatureSlug(slug)) return { ok: false, error: OUTSIDE };
+
+  const root = await fs.promises.realpath(cwd);
+  const wf = await childReal(root, WORKFLOW_DIR);
+  const parent = wf && archived ? await childReal(wf, 'archive') : wf;
+  const dirReal = parent && (await childReal(parent, slug));
+  if (!dirReal) return { ok: false, error: OUTSIDE };
+  const file = await fs.promises.realpath(path.join(dirReal, name));
+  if (!isInside(dirReal, file) || file === dirReal) return { ok: false, error: OUTSIDE };
+  return { ok: true, file, folder: `${WORKFLOW_DIR}/${slug}`, archived, name, folderReal: dirReal, slug };
+}
+
+// How messages name a resolved doc: `<slug>/<file>` for a feature doc, else
+// the file name.
+function docName(r) {
+  return r.slug ? `${r.slug}/${r.name}` : r.name;
 }
 
 function escapeHtml(s) {
@@ -358,8 +510,8 @@ async function openInBrowser(r, ops) {
     await ops.openInBrowser(page);
     return { ok: true };
   } catch (e) {
-    if (e && e.code === 'ENOENT' && e.path === r.file) return { ok: false, error: `${r.name} no longer exists` };
-    return { ok: false, error: `Could not open ${r.name} in the browser: ${(e && e.message) || 'unknown error'}` };
+    if (e && e.code === 'ENOENT' && e.path === r.file) return { ok: false, error: `${docName(r)} no longer exists` };
+    return { ok: false, error: `Could not open ${docName(r)} in the browser: ${(e && e.message) || 'unknown error'}` };
   }
 }
 
@@ -381,15 +533,58 @@ async function freeName(dir, name) {
   throw new Error('too many files with this name');
 }
 
-// Move a doc into its folder's archive/ (toArchive) or back out of it.
+// `name`, or 'name (2)', 'name (3)', … whichever does not exist in `dir` yet.
+// For folders: the whole name is the stem, so 'v1.2-fix' becomes
+// 'v1.2-fix (2)' (freeName would split off '.2-fix' as an extension).
+async function freeFolderName(dir, name) {
+  for (let i = 1; i < 1000; i++) {
+    const candidate = i === 1 ? name : `${name} (${i})`;
+    try {
+      await fs.promises.lstat(path.join(dir, candidate));
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return candidate;
+      throw e;
+    }
+  }
+  throw new Error('too many folders with this name');
+}
+
+// Move a whole .workflow/<slug>/ folder to .workflow/archive/<slug>/ (toArchive)
+// or back under .workflow/. Never overwrites: a clash gets ' (2)' on the folder
+// name. The destination parent must be a real child of .workflow (a junction
+// there is refused). Returns the moved doc's new rel.
+async function moveFeature(r, toArchive, rename) {
+  const root = await fs.promises.realpath(r.cwd);
+  const wf = await childReal(root, WORKFLOW_DIR);
+  if (!wf) return { ok: false, error: OUTSIDE };
+  let destDir = wf;
+  if (toArchive) {
+    await fs.promises.mkdir(path.join(wf, 'archive'), { recursive: true });
+    destDir = await childReal(wf, 'archive');
+    if (!destDir) return { ok: false, error: OUTSIDE };
+  }
+  const name = await freeFolderName(destDir, r.slug);
+  try {
+    await rename(r.folderReal, path.join(destDir, name));
+  } catch (e) {
+    const verb = toArchive ? 'archive' : 'restore';
+    return { ok: false, error: `Could not ${verb} feature ${r.slug}: ${(e && e.message) || 'unknown error'}` };
+  }
+  return { ok: true, rel: `${WORKFLOW_DIR}/${toArchive ? 'archive/' : ''}${name}/${r.name}` };
+}
+
+// Move a doc into its folder's archive/ (toArchive) or back out of it. A
+// .workflow/<slug>/ doc moves its whole feature folder (see moveFeature).
 // Never overwrites: a clash gets a numbered name. No copy-then-delete
-// fallback, so a failed move leaves the file where it was.
-async function moveDoc(cwd, cfg, rel, toArchive) {
+// fallback, so a failed move leaves the file where it was. `rename` is
+// injectable only so tests can simulate a locked file.
+async function moveDoc(cwd, cfg, rel, toArchive, rename = fs.promises.rename) {
   const r = await resolveDoc(cwd, cfg, rel);
   if (!r.ok) return r;
   if (r.archived === toArchive) return { ok: false, error: toArchive ? 'Already archived' : 'Not archived' };
   const verb = toArchive ? 'archive' : 'restore';
   try {
+    if (r.slug) return await moveFeature({ ...r, cwd }, toArchive, rename);
     let destDir = r.folderReal;
     if (toArchive) {
       await fs.promises.mkdir(path.join(r.folderReal, 'archive'), { recursive: true });
@@ -398,15 +593,15 @@ async function moveDoc(cwd, cfg, rel, toArchive) {
       if (!isInside(r.folderReal, destDir) || destDir === r.folderReal) return { ok: false, error: OUTSIDE };
     }
     const name = await freeName(destDir, r.name);
-    await fs.promises.rename(r.file, path.join(destDir, name));
+    await rename(r.file, path.join(destDir, name));
     return { ok: true, rel: relFor(r.folder, toArchive, name) };
   } catch (e) {
-    return { ok: false, error: `Could not ${verb} ${r.name}: ${(e && e.message) || 'unknown error'}` };
+    return { ok: false, error: `Could not ${verb} ${docName(r)}: ${(e && e.message) || 'unknown error'}` };
   }
 }
 
-const archiveDoc = (cwd, cfg, rel) => moveDoc(cwd, cfg, rel, true);
-const restoreDoc = (cwd, cfg, rel) => moveDoc(cwd, cfg, rel, false);
+const archiveDoc = (cwd, cfg, rel, rename) => moveDoc(cwd, cfg, rel, true, rename);
+const restoreDoc = (cwd, cfg, rel, rename) => moveDoc(cwd, cfg, rel, false, rename);
 
 const OS_ACTIONS = new Set(['open', 'reveal', 'trash', 'browser']);
 
@@ -438,10 +633,10 @@ async function docAction(cwd, cfg, rel, action, ops) {
       await ops.trashItem(r.file);
       return { ok: true };
     } catch (e) {
-      return { ok: false, error: `Could not move ${r.name} to the Recycle Bin: ${(e && e.message) || 'unknown error'}` };
+      return { ok: false, error: `Could not move ${docName(r)} to the Recycle Bin: ${(e && e.message) || 'unknown error'}` };
     }
   } catch (e) {
-    return { ok: false, error: (e && e.message) || `Could not ${action} ${r.name}` };
+    return { ok: false, error: (e && e.message) || `Could not ${action} ${docName(r)}` };
   }
 }
 

@@ -4,7 +4,8 @@ import { els } from './dom.js';
 import { ICONS } from './icons.mjs';
 import { state, agents, agentsForDir, dormantForDir, onAgentsChanged, onStatusChanged } from './state.js';
 import { promptText, confirmDialog, openMenu } from './modals.js';
-import { activate, killAndWait, removeAgent, resume, pruneDormantForDir, spawn } from './agents.js';
+import { activate, killAndWait, removeAgent, resume, pruneDormantForDir } from './agents.js';
+import { startSession } from './start-session.js';
 import { newAgent } from './worktree.js';
 import { renderSidebar, rowLabel } from './sidebar.js';
 import { isDashboardVisible, setDashboard, onDashboardShown } from './view.js';
@@ -183,7 +184,7 @@ export function renderDashboard() {
     buildRow(w, {
       dragType: 'application/x-cc-workspace',
       onReorder: reorderWorkspace,
-      onAddAgent: () => spawn(w.dir, w.dir, null, true),
+      onAddAgent: () => startSession(w.dir, w.dir, null, true),
       addLabel: 'New agent',
       menuItems: () => [
         { label: 'Open in Explorer', icon: ICONS.folder, action: () => window.api.openInExplorer(w.dir) },
@@ -298,7 +299,7 @@ async function createWorkspace() {
   }
   await refreshProjects();
   // Launch an agent in the workspace straight away.
-  spawn(res.dir, res.dir, null, true);
+  await startSession(res.dir, res.dir, null, true);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 'use strict';
 
 import { els } from './dom.js';
-import { spawn } from './agents.js';
+import { startSession } from './start-session.js';
 import { confirmDialog } from './modals.js';
 
 // ---------------------------------------------------------------------------
@@ -171,7 +171,7 @@ function worktreeRow(p, w, close) {
   li.addEventListener('click', () => {
     close();
     // git only flags the main tree; every other worktree is a separate folder.
-    spawn(p.dir, w.path, w.branch, !!w.isMain);
+    startSession(p.dir, w.path, w.branch, !!w.isMain);
   });
   return li;
 }
@@ -229,7 +229,7 @@ async function createWorktreeFlow(p, opts) {
     return;
   }
   els.wtPicker.hidden = true;
-  spawn(p.dir, res.path, res.branch, false);
+  await startSession(p.dir, res.path, res.branch, false);
 }
 
 els.wtClose.addEventListener('click', () => (els.wtPicker.hidden = true));

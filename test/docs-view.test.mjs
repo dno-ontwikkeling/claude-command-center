@@ -7,6 +7,8 @@ import {
   buildFrame,
   folderLabel,
   newestDoc,
+  docLabel,
+  archiveKey,
 } from '../renderer/docs-view.mjs';
 
 // Same shape as docs.js listDocs: folder and archived derived from the path.
@@ -172,4 +174,95 @@ test('buildFrame opens every link in a new window, so clicks never navigate the 
   const out = buildFrame('<a href="https://example.com">x</a>', TOKENS);
   const head = out.slice(0, out.indexOf('</head>'));
   assert.ok(head.includes('<base target="_blank">'), 'base target must sit in <head>, before any doc html');
+});
+
+// ---- workflow features: the `.workflow/*` token ----
+
+const WF = ['.workflow/*'];
+
+// listDocs puts an archived feature doc under .workflow/archive/<slug>/ with folder .workflow/<slug>.
+const wf = (slug, file, mtimeMs, archived = false) => ({
+  rel: archived ? `.workflow/archive/${slug}/${file}` : `.workflow/${slug}/${file}`,
+  folder: `.workflow/${slug}`,
+  archived,
+  mtimeMs,
+  size: 100,
+});
+
+const WF_LIST = [
+  wf('old-one', 'plan.md', 100),
+  wf('new-one', 'spec.md', 500),
+  wf('new-one', 'plan.md', 300),
+  wf('mid-one', 'plan.md', 400),
+  wf('gone', 'plan.md', 900, true),
+  wf('alpha', 'spec.md', 50, true),
+];
+
+test('groupDocs gives one group per feature, newest first, then one Archived section', () => {
+  const groups = groupDocs(WF_LIST, WF);
+  assert.deepEqual(
+    groups.map((g) => [g.label, g.archived]),
+    [
+      ['new-one', false],
+      ['mid-one', false],
+      ['old-one', false],
+      ['Archived', true],
+    ],
+  );
+  assert.deepEqual(groups[0].docs.map((d) => d.rel), ['.workflow/new-one/spec.md', '.workflow/new-one/plan.md']);
+  assert.deepEqual(groups[0].folder, '.workflow/new-one');
+});
+
+test('groupDocs lists archived features as <slug>/<file>, newest first', () => {
+  const arch = groupDocs(WF_LIST, WF).at(-1);
+  assert.deepEqual(arch.docs.map(docLabel), ['gone/plan.md', 'alpha/spec.md']);
+});
+
+test('groupDocs shows an Archived section even when only archived features exist', () => {
+  const groups = groupDocs([wf('x', 'plan.md', 1, true)], WF);
+  assert.deepEqual(groups.map((g) => [g.label, g.archived]), [['Archived', true]]);
+});
+
+test('groupDocs keeps custom folders as before, with the token block at its own position', () => {
+  const list = [...LIST, ...WF_LIST];
+  const groups = groupDocs(list, ['plans', '.workflow/*', 'reviews']);
+  assert.deepEqual(
+    groups.map((g) => g.label),
+    ['Plans', 'new-one', 'mid-one', 'old-one', 'Archived', 'Reviews'],
+  );
+  // custom folders alone: identical to before
+  assert.deepEqual(groupDocs(LIST, FOLDERS).map((g) => g.label), ['Plans', 'Reviews']);
+});
+
+test('groupDocs ignores feature docs when the token is not configured', () => {
+  assert.deepEqual(groupDocs(WF_LIST, FOLDERS), []);
+});
+
+test('docLabel is <slug>/<file> for feature docs and the file name otherwise', () => {
+  assert.equal(docLabel(wf('foo', 'plan.md', 1)), 'foo/plan.md');
+  assert.equal(docLabel(wf('foo', 'plan.md', 1, true)), 'foo/plan.md');
+  assert.equal(docLabel(doc('plans/alpha.md', 1)), 'alpha.md');
+  assert.equal(docLabel(doc('plans/archive/old.md', 1)), 'old.md');
+  assert.equal(docLabel(doc('README.md', 1)), 'README.md');
+});
+
+test('archiveKey is the token for feature docs and the folder otherwise', () => {
+  assert.equal(archiveKey(wf('foo', 'plan.md', 1, true)), '.workflow/*');
+  assert.equal(archiveKey(doc('plans/archive/old.md', 1)), 'plans');
+  const arch = groupDocs(WF_LIST, WF).at(-1);
+  assert.equal(archiveKey(arch.docs[0]), arch.folder);
+});
+
+test('filterDocs finds feature docs by slug, archived ones included', () => {
+  const list = [...LIST, ...WF_LIST];
+  assert.deepEqual(filterDocs(list, 'NEW-one').map((d) => d.rel), ['.workflow/new-one/spec.md', '.workflow/new-one/plan.md']);
+  assert.deepEqual(filterDocs(list, 'gone').map((d) => d.rel), ['.workflow/archive/gone/plan.md']);
+  assert.deepEqual(filterDocs(list, 'gone/pl').map((d) => d.rel), ['.workflow/archive/gone/plan.md']);
+  assert.deepEqual(filterDocs(list, 'alpha/').map((d) => d.rel), ['.workflow/archive/alpha/spec.md']);
+});
+
+test('filterDocs still matches only the file name outside .workflow', () => {
+  const list = [...LIST, ...WF_LIST];
+  assert.deepEqual(filterDocs(list, 'plans/alpha'), []);
+  assert.deepEqual(filterDocs(list, 'alpha.md').map((d) => d.rel), ['plans/alpha.md']);
 });

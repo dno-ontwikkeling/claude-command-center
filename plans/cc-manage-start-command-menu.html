@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="workflow-view">
+<title>Plan: cc-manage: ask which workflow command starts each session</title>
+<style>
+  :root { --bg:#f6f8fa; --fg:#0e1317; --muted:#5b6872; --card:#fff; --line:#dde3e8; --ok:#16a34a; --todo:#a3adb5; --accent:#0a6fd1; --note:#fff4e0; --notefg:#7a4100; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0e1317; --fg:#e6edf1; --muted:#8a98a3; --card:#131a1f; --line:#1f2a31; --ok:#4ade80; --todo:#56646e; --accent:#5ab4ff; --note:#2a1f0c; --notefg:#ffb44d; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui, sans-serif; }
+  main { max-width:820px; margin:0 auto; padding:32px 16px 80px; }
+  .banner { font-size:12px; color:var(--muted); border:1px dashed var(--line); padding:6px 10px; border-radius:6px; margin-bottom:24px; overflow-wrap:anywhere; }
+  h1 { margin:0 0 8px; font-size:28px; line-height:1.2; }
+  h2 { margin:40px 0 12px; font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+  h3 { margin:24px 0 8px; font-size:15px; }
+  nav { display:flex; gap:14px; flex-wrap:wrap; font-size:13px; margin:10px 0 0; }
+  a { color:var(--accent); } nav a { text-decoration:none; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin-top:20px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .stat b { font-size:22px; } .stat span { color:var(--muted); font-size:13px; }
+  .bar { height:6px; background:var(--line); border-radius:99px; overflow:hidden; margin-top:8px; }
+  .bar > i { display:block; height:100%; background:var(--ok); }
+  p { margin:8px 0; } ul { margin:6px 0; padding-left:22px; } li { margin:3px 0; }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 10px; overflow-x:auto; font:13px ui-monospace, Consolas, monospace; }
+  code { font:13px ui-monospace, Consolas, monospace; background:var(--card); border:1px solid var(--line); padding:0 5px; border-radius:4px; overflow-wrap:anywhere; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:8px; margin-bottom:8px; }
+  details > summary { cursor:pointer; padding:10px 14px; list-style:none; display:flex; gap:10px; align-items:baseline; }
+  details > summary::-webkit-details-marker { display:none; }
+  .ctx > summary { color:var(--muted); font-size:14px; }
+  .inner, .ctxbody { padding:0 14px 12px 38px; font-size:15px; }
+  .ctxbody { padding-left:14px; }
+  .dot { flex:none; width:14px; height:14px; border-radius:50%; border:2px solid var(--todo); position:relative; top:2px; }
+  .done > summary .dot, li.done > .dot { background:var(--ok); border-color:var(--ok); }
+  .next > summary .dot { border-color:var(--accent); }
+  .n { font-weight:600; white-space:nowrap; }
+  .st { flex:1; }
+  .tag { font-size:11px; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .done .tag { color:var(--ok); border-color:var(--ok); } .next .tag { color:var(--accent); border-color:var(--accent); }
+  ul.crit { list-style:none; padding:0; }
+  li.row { display:flex; gap:10px; padding:6px 0; }
+  li.row > .dot { top:5px; } li.row .t { flex:1; min-width:0; } li.row.done .t > :first-child { color:var(--muted); }
+  dl { margin:10px 0 0; } dt { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
+  dd { margin:2px 0 0; } .chips { display:flex; flex-wrap:wrap; gap:4px; }
+  .note { margin-top:10px; background:var(--note); color:var(--notefg); font-size:13px; padding:8px 10px; border-radius:6px; }
+  .note b { text-transform:uppercase; font-size:11px; letter-spacing:.06em; margin-right:6px; }
+  details.log { margin-top:12px; background:transparent; border:0; }
+  details.log > summary { padding:4px 0; font-size:12px; color:var(--muted); }
+  .lg { font-size:13px; color:var(--muted); margin:3px 0; overflow-wrap:anywhere; }
+  .lg b { color:var(--fg); }
+</style>
+</head>
+<body>
+<main>
+  <div class="banner">Generated from <code>plans/cc-manage-start-command-menu.md</code> at 2026-12-02 22:51. Read-only view: edit the .md, this page refreshes on save.</div>
+  <h1>cc-manage: ask which workflow command starts each session</h1>
+  <nav><a href="#goal">Goal</a><a href="#success-criteria">Success criteria</a><a href="#decisions">Decisions</a><a href="#assumptions">Assumptions</a><a href="#steps">Steps</a><a href="#log">Log</a></nav>
+  <div class="stats"><div class="stat"><b>3/3</b> <span>steps done</span><div class="bar"><i style="width:100%"></i></div></div><div class="stat"><b>8/8</b> <span>success criteria met</span><div class="bar"><i style="width:100%"></i></div></div></div>
+  <h2 id="goal">Goal</h2><p><code>/cc-manage</code> today picks the starting skill of every new session itself (step 2.5). The user wants to choose: cc-manage asks with an AskUserQuestion option menu which workflow command starts each new session — <code>/workflow:brainstorm</code>, <code>/workflow:plan</code> or <code>/workflow:auto</code> — with free-text Other for any other skill. Without the workflow plugin it falls back to today's auto-pick and says so.</p><h2 id="success-criteria">Success criteria</h2><ul class="crit"><li class="row done"><span class="dot"></span><div class="t"><code>skills/cc-manage/SKILL.md</code> describes the menu with exactly the three options <code>/workflow:brainstorm</code>, <code>/workflow:plan</code>, <code>/workflow:auto</code> and the free-text Other fallback.</div></li><li class="row done"><span class="dot"></span><div class="t">Step 4 first asks a multiSelect <code>Create</code> question with one option per session (split over several questions above 4 rows); unticked rows are <code>skipped: not selected</code>.</div></li><li class="row done"><span class="dot"></span><div class="t">Then one <code>Start #&lt;n&gt;</code> question per selected session (at most 4 per call), with a one-sentence goal in the question and a <code>preview</code> of the first prompt per option.</div></li><li class="row done"><span class="dot"></span><div class="t">The table's <code>Starting skill</code> column shows the chosen command, or <code>ask</code> before the choice.</div></li><li class="row done"><span class="dot"></span><div class="t">An <code>Other</code> answer on <code>Create</code> can change a row's starting command.</div></li><li class="row done"><span class="dot"></span><div class="t">Without the workflow plugin, the skill picks the starting skill itself (old behaviour) and says so under the table.</div></li><li class="row done"><span class="dot"></span><div class="t">The first prompt is <code>/&lt;chosen command&gt; &lt;brief&gt;</code> and stays under 8,000 characters.</div></li><li class="row done"><span class="dot"></span><div class="t"><code>test/skills-content.test.js</code> asserts the above; <code>npm test</code> passes.</div></li></ul><h2 id="decisions">Decisions</h2><ul><li>User redesign (2026-11-12): <code>Create</code> is a multiSelect of the sessions, then a separate round of per-session <code>Start</code> questions with context (supersedes the first design: Create/Change rows/Cancel plus a shared Start question above 3 rows).</li><li>Plugin detection by the session's skill list (<code>workflow:brainstorm</code> and <code>workflow:plan</code>; <code>workflow:auto</code> is user-invocable only and never listed). Rejected: probing <code>~/.claude/plugins</code> paths — layout is plugin-manager internal.</li><li>A command the user already named in <code>$ARGUMENTS</code> for a row is used without asking for that row.</li></ul><h2 id="assumptions">Assumptions</h2><ul><li><code>(Recommended)</code> suffix on an option label is stripped from the chosen command.</li><li>A free-text Other answer is used as <code>/&lt;name&gt;</code> (leading <code>/</code> added when missing); not validated against installed skills beyond what the old path did.</li><li>README and the frontmatter description get a wording touch-up ("a workflow command you pick"); hooks/skillsync needs no change (content hash just changes).</li></ul><h2 id="steps">Steps</h2><details class="step done" id="step-1">
+  <summary><span class="dot"></span><span class="n">Step 1</span><span class="st">Add cc-manage content tests (RED)</span><span class="tag">done</span></summary>
+  <div class="inner">
+    <p>Add cc-manage content tests (RED): the three workflow commands, AskUserQuestion menu, <code>Other</code>, the 3-row/shared-question rule, <code>ask</code> placeholder, plugin-missing fallback, <code>Change rows</code> covering the command, <code>/&lt;command&gt; &lt;brief&gt;</code> under 8,000</p>
+    <dl><dt>Files</dt><dd class="chips"><code>test/skills-content.test.js</code></dd></dl>
+    <dl><dt>Verify</dt><dd><code>node --test test/skills-content.test.js</code> fails on the new tests only</dd></dl>
+    
+    <details class="log"><summary>Log · 2026-11-12 · done: 5 new tests fail against the old SKILL.md (10 pass, 5 fail)</summary></details>
+  </div>
+</details>
+<details class="step done" id="step-2">
+  <summary><span class="dot"></span><span class="n">Step 2</span><span class="st">Rewrite step 2.5, step 3 note and step 4 of SKILL.md to the menu; update frontmatter…</span><span class="tag">done</span></summary>
+  <div class="inner">
+    <p>Rewrite step 2.5, step 3 note and step 4 of SKILL.md to the menu; update frontmatter description/argument-hint</p>
+    <dl><dt>Files</dt><dd class="chips"><code>skills/cc-manage/SKILL.md</code></dd></dl>
+    <dl><dt>Verify</dt><dd><code>node --test test/skills-content.test.js</code> passes</dd></dl>
+    
+    <details class="log"><summary>Log · 2026-11-12 · done: node --test test/skills-content.test.js → 15 pass, 0 fail</summary></details><details class="log"><summary>Log · 2026-11-12 · done (rework): multiSelect Create + per-session Start with preview; npm test → 465 pass, 0 fail, 1 skipped</summary></details>
+  </div>
+</details>
+<details class="step done" id="step-3">
+  <summary><span class="dot"></span><span class="n">Step 3</span><span class="st">README <code>/cc-manage</code> bullet wording</span><span class="tag">done</span></summary>
+  <div class="inner">
+    
+    <dl><dt>Files</dt><dd class="chips"><code>README.md</code></dd></dl>
+    <dl><dt>Verify</dt><dd><code>npm test</code> passes</dd></dl>
+    
+    <details class="log"><summary>Log · 2026-11-12 · done: npm test (NODE_PATH → main checkout node_modules; worktree has none) → 464 pass, 0 fail, 1 skipped</summary></details>
+  </div>
+</details><h2 id="log">Log</h2><ul><li>2026-11-12 Planned (auto, fresh start)</li><li>2026-11-12 Deepened — verdict go: after <code>Change rows</code>, only rows whose command is still <code>ask</code> are asked again; a row whose brief grows near the cap keeps the 8,000 check after the command is chosen</li><li>2026-11-12 Reviewed — round 1, 0 open: fixed high — plugin check required <code>workflow:auto</code> in the skill list, but it is user-invocable only and never listed → always fell back; now checks brainstorm + plan, regression test added</li></ul>
+</main>
+</body>
+</html>

@@ -7,19 +7,63 @@ export function folderLabel(folder) {
   return folder === '.' ? 'Root' : folder.charAt(0).toUpperCase() + folder.slice(1);
 }
 
+/** The config token that stands for every feature folder under .workflow/. */
+export const WORKFLOW_TOKEN = '.workflow/*';
+const WORKFLOW_PREFIX = '.workflow/';
+
+const baseName = (rel) => rel.slice(rel.lastIndexOf('/') + 1);
+const isFeatureDoc = (d) => d.folder.startsWith(WORKFLOW_PREFIX);
+
+/** How a doc is named in the picker, filter and messages: `<slug>/<file>` for a feature doc, else the file name. */
+export function docLabel(d) {
+  return isFeatureDoc(d) ? `${d.folder.slice(WORKFLOW_PREFIX.length)}/${baseName(d.rel)}` : baseName(d.rel);
+}
+
+/** Key of the picker's Archived section a doc belongs to: one shared section for all features. */
+export function archiveKey(d) {
+  return isFeatureDoc(d) ? WORKFLOW_TOKEN : d.folder;
+}
+
+const newestFirst = (a, b) => b.mtimeMs - a.mtimeMs;
+
+// The token expands to the feature folders found among the listed docs: one group
+// per feature (newest first), then one Archived section for all archived features.
+function featureGroups(list, folders) {
+  const taken = new Set(folders);
+  const docs = list.filter((d) => isFeatureDoc(d) && !taken.has(d.folder));
+  const bySlug = new Map();
+  for (const d of docs) {
+    if (d.archived) continue;
+    if (!bySlug.has(d.folder)) bySlug.set(d.folder, []);
+    bySlug.get(d.folder).push(d);
+  }
+  const groups = [...bySlug].map(([folder, items]) => {
+    items.sort(newestFirst);
+    return { folder, archived: false, label: folder.slice(WORKFLOW_PREFIX.length), docs: items };
+  });
+  groups.sort((a, b) => newestFirst(a.docs[0], b.docs[0]) || a.label.localeCompare(b.label));
+  const archived = docs.filter((d) => d.archived).sort(newestFirst);
+  if (archived.length) groups.push({ folder: WORKFLOW_TOKEN, archived: true, label: 'Archived', docs: archived });
+  return groups;
+}
+
 /**
  * @param {{ rel: string, folder: string, archived: boolean, mtimeMs: number, size: number }[]} list
  * @param {string[]} folders the project's configured folders, in display order
  * @returns {{ folder: string, archived: boolean, label: string, docs: typeof list }[]}
- *   one group per folder, its Archived group right after it, newest first, empty groups omitted
+ *   one group per folder, its Archived group right after it, newest first, empty groups omitted.
+ *   The `.workflow/*` token becomes one group per feature (labelled by slug, newest first)
+ *   and then a single Archived section, at the token's place in `folders`.
  */
 export function groupDocs(list, folders) {
   const groups = [];
   for (const folder of folders) {
+    if (folder === WORKFLOW_TOKEN) {
+      groups.push(...featureGroups(list, folders));
+      continue;
+    }
     for (const archived of [false, true]) {
-      const docs = list
-        .filter((d) => d.folder === folder && d.archived === archived)
-        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const docs = list.filter((d) => d.folder === folder && d.archived === archived).sort(newestFirst);
       if (docs.length) groups.push({ folder, archived, label: archived ? 'Archived' : folderLabel(folder), docs });
     }
   }
@@ -33,11 +77,14 @@ export function newestDoc(list) {
   return newest;
 }
 
-/** Case-insensitive match on the file name only (not the folder). Blank query keeps everything. */
+/**
+ * Case-insensitive match on the file name only (not the folder); a feature doc under
+ * .workflow/ matches on `<slug>/<file>`. Blank query keeps everything.
+ */
 export function filterDocs(list, query) {
   const q = String(query ?? '').trim().toLowerCase();
   if (!q) return list;
-  return list.filter((d) => d.rel.slice(d.rel.lastIndexOf('/') + 1).toLowerCase().includes(q));
+  return list.filter((d) => docLabel(d).toLowerCase().includes(q));
 }
 
 /** Changes whenever a file is added, removed, renamed, archived, modified or resized. */

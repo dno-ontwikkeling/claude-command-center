@@ -3,6 +3,7 @@
 //   repo-wt/   linked worktree of repo (branch wt)
 //   home/      throwaway USERPROFILE/HOME so the app and claude never touch the real profile
 //   userdata/  Electron --user-data-dir, pre-seeded projects.json with repo registered
+//              on custom Docs folders (plans, reviews), since the default is .workflow/*
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -40,5 +41,10 @@ git('worktree', 'add', '-q', path.join(E2E, 'repo-wt'), '-b', 'wt');
 fs.mkdirSync(path.join(E2E, 'home', '.claude'), { recursive: true });
 fs.mkdirSync(path.join(E2E, 'shots'), { recursive: true });
 fs.mkdirSync(path.join(E2E, 'userdata'), { recursive: true });
-fs.writeFileSync(path.join(E2E, 'userdata', 'projects.json'), JSON.stringify([{ dir: repo, name: 'repo' }], null, 2));
+// The default Docs folders are now `.workflow/*`; this fixture's docs live in
+// plans/ and reviews/, so register the project with those as custom folders.
+fs.writeFileSync(
+  path.join(E2E, 'userdata', 'projects.json'),
+  JSON.stringify([{ dir: repo, name: 'repo', docFolders: ['plans', 'reviews'] }], null, 2)
+);
 console.log(E2E);

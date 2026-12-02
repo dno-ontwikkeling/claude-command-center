@@ -7,7 +7,8 @@
 //   config  roots, registered projects/workspaces and the agent snapshot
 //   spawn   start a session in a worktree of a registered project, in a
 //           registered workspace, or in a new direct child of <ws-root>
-//           (registered as a workspace first)
+//           (registered as a workspace first); optional `feature`
+//           ({"slug"} or {"new": true}) is the feature the session tracks
 //   forget  stop every session in a folder under <wt-root>/<ws-root>, stop
 //           tracking them, and optionally remove the worktree and delete its
 //           merged branch
@@ -23,6 +24,7 @@ const path = require('path');
 const { canonicalPath, normPath, isUnder, isDirectChild } = require('./ccpaths');
 const { hasShellMeta } = require('./jsonstore');
 const { MAX_PROMPT } = require('./spawnargs');
+const { isValidSlug } = require('./workflowphase');
 
 const MAX_PATH = 4096;
 const FORGET_TIMEOUT_MS = 120000;
@@ -32,13 +34,22 @@ const T = {
   path: (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_PATH,
   prompt: (v) => typeof v === 'string',
   optBool: (v) => v === undefined || typeof v === 'boolean',
+  // The feature a spawned session tracks: absent, {"slug": <valid slug>} or
+  // {"new": true}, and nothing else.
+  optFeature: (v) => {
+    if (v === undefined) return true;
+    if (!isObj(v)) return false;
+    const keys = Object.keys(v);
+    if (keys.length !== 1) return false;
+    return keys[0] === 'slug' ? isValidSlug(v.slug) : keys[0] === 'new' && v.new === true;
+  },
 };
 
 // Per-op argument rules: key → validator. Keys not listed are rejected.
 // test/skills-content.test.js checks the skills' heredocs against these keys.
 const ARG_SCHEMA = {
   config: {},
-  spawn: { dir: T.path, cwd: T.path, prompt: T.prompt },
+  spawn: { dir: T.path, cwd: T.path, prompt: T.prompt, feature: T.optFeature },
   forget: { cwd: T.path, removeWorktree: T.optBool, deleteBranch: T.optBool, force: T.optBool },
 };
 const OPS = Object.freeze(Object.keys(ARG_SCHEMA));
@@ -50,7 +61,10 @@ function checkArgs(op, args) {
     if (!Object.prototype.hasOwnProperty.call(schema, k)) throw new Error(`Invalid argument for ${op}: unknown key "${k}".`);
   }
   for (const [k, ok] of Object.entries(schema)) {
-    if (!ok(args[k])) throw new Error(`Invalid argument for ${op}: "${k}".`);
+    if (!ok(args[k])) {
+      const hint = k === 'feature' ? ' (expected {"slug": "<valid slug>"} or {"new": true})' : '';
+      throw new Error(`Invalid argument for ${op}: "${k}"${hint}.`);
+    }
   }
 }
 
@@ -110,7 +124,7 @@ function createCommandRunner(deps) {
   // checked by validateWorktreeSpawn), a registered workspace (its own
   // folder), or a new direct child of <ws-root>. `dir` is replaced by the
   // stored record's exact string: the renderer compares dirs with ===.
-  async function spawn({ dir, cwd, prompt }) {
+  async function spawn({ dir, cwd, prompt, feature }) {
     if (!prompt) throw new Error('A prompt is required.');
     if (prompt.includes('\0')) throw new Error('The prompt contains a NUL character.');
     if (prompt.length > MAX_PROMPT) throw new Error(`The prompt is too long (${prompt.length} > ${MAX_PROMPT} characters).`);
@@ -154,8 +168,14 @@ function createCommandRunner(deps) {
       log.warn('command', 'could not pre-set folder trust', err);
     }
 
-    const res = await rendererCommand('spawn', { dir: target.dir, cwd: target.cwd, prompt, kind: target.kind });
-    return { id: res && res.id, ...target };
+    const res = await rendererCommand('spawn', {
+      dir: target.dir,
+      cwd: target.cwd,
+      prompt,
+      kind: target.kind,
+      ...(feature ? { feature } : {}),
+    });
+    return { id: res && res.id, ...target, ...(feature ? { feature } : {}) };
   }
 
   async function forget(callerId, { cwd, removeWorktree = false, deleteBranch = false, force = false }) {
@@ -213,7 +233,10 @@ function createCommandRunner(deps) {
   // message is safe to show the caller. Logs one line either way.
   async function run(callerId, op, args) {
     const cwd = isObj(args) && typeof args.cwd === 'string' ? args.cwd : '';
-    const line = (outcome) => log.info('command', `caller=${callerId} op=${op} cwd=${cwd || '-'} → ${outcome}`);
+    // Only a valid feature is echoed: a refused slug may hold control characters.
+    const f = isObj(args) && isObj(args.feature) ? args.feature : null;
+    const feat = !f ? '' : isValidSlug(f.slug) ? ` feature ${f.slug}` : f.new === true ? ' feature new' : '';
+    const line = (outcome) => log.info('command', `caller=${callerId} op=${op} cwd=${cwd || '-'}${feat} → ${outcome}`);
     try {
       if (!Object.prototype.hasOwnProperty.call(ARG_SCHEMA, op)) throw new Error(`Unknown op "${op}".`);
       checkArgs(op, args);

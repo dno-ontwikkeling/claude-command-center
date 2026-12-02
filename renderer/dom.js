@@ -74,6 +74,8 @@ export const els = {
   sbProject: document.getElementById('sb-project'),
   sbChanges: document.getElementById('sb-changes'),
   sbChangesSeg: document.getElementById('sb-changes-seg'),
+  sbFeatureSeg: document.getElementById('sb-feature-seg'),
+  sbFeature: document.getElementById('sb-feature'),
   sbAb: document.getElementById('sb-ab'),
   sbAbSeg: document.getElementById('sb-ab-seg'),
   sbVs: document.getElementById('sb-vs'),
@@ -154,4 +156,7 @@ export const els = {
   dfError: document.getElementById('df-error'),
   dfCancel: document.getElementById('df-cancel'),
   dfSave: document.getElementById('df-save'),
+  trackOverlay: document.getElementById('track-overlay'),
+  trackList: document.getElementById('track-list'),
+  trackClose: document.getElementById('track-close'),
 };

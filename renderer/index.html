@@ -74,6 +74,7 @@
         <div class="pass-seg"><span class="ps-k">Agent</span><span id="sb-branch" class="ps-v sb-branch"></span></div>
         <div id="sb-ab-seg" class="pass-seg" hidden><span class="ps-k">Ahead / Behind</span><span id="sb-ab" class="ps-v"></span></div>
         <div id="sb-changes-seg" class="pass-seg" hidden><span class="ps-k">Changes</span><span id="sb-changes" class="ps-v"></span></div>
+        <div id="sb-feature-seg" class="pass-seg" hidden><span class="ps-k">Feature</span><button id="sb-feature" class="ps-v ps-link" type="button" title="Open the feature's plan in Docs"></button></div>
         <div class="sb-actions">
           <div class="sb-split">
             <button id="sb-vs" class="sb-btn sb-split-main" title="Open worktree in the selected editor">
@@ -101,7 +102,7 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
             <span class="sb-label">Find</span>
           </button>
-          <button id="sb-docs" class="sb-btn" title="Plans and reviews">
+          <button id="sb-docs" class="sb-btn" title="Workflow docs">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg>
             <span class="sb-label">Docs</span>
           </button>
@@ -433,7 +434,7 @@
           <span id="df-title">Docs settings</span>
           <button id="df-close" class="icon-btn" title="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </header>
-        <p class="hint">Folders the Docs panel lists for this project and all its worktrees. Each folder's archive/ is listed too. Remove them all to go back to plans and reviews.</p>
+        <p class="hint">Folders the Docs panel lists for this project and all its worktrees. Each folder's archive/ is listed too. Remove them all to go back to workflow features.</p>
         <ul id="df-list" class="pm-list"></ul>
         <fieldset id="df-exts" class="df-exts">
           <legend>File types</legend>
@@ -448,6 +449,16 @@
           <button id="df-cancel" class="btn-ghost">Cancel</button>
           <button id="df-save" class="btn-primary">Save</button>
         </div>
+      </div>
+    </div>
+
+    <div id="track-overlay" class="overlay" hidden>
+      <div class="modal track-modal" role="dialog" aria-modal="true" aria-labelledby="track-title">
+        <header>
+          <span id="track-title">Track feature</span>
+          <button id="track-close" class="icon-btn" title="Close" tabindex="-1"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        </header>
+        <ul id="track-list" class="track-list" role="listbox" tabindex="0" aria-labelledby="track-title"></ul>
       </div>
     </div>
 
