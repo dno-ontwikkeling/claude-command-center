@@ -9,7 +9,8 @@ import { initTheme } from './settings.js';
 import { renderSidebar } from './sidebar.js';
 import { refreshProjects } from './dashboard.js';
 import { syncView } from './view.js';
-import { refreshAllAgentsGit, refreshAllPhases, pinNewAgents } from './agent-git.mjs';
+import { refreshAllAgentsGit } from './agent-git.mjs';
+import { refreshAllPhases, pinNewAgents } from './phase-cache.mjs';
 import { setStatus } from './agent-status.mjs';
 import { startRemoteSync } from './agents.js';
 import { installGlobalHandlers, log } from './logger.js';
@@ -71,11 +72,13 @@ window.api.onGitChanged((payload) => {
 });
 
 // A feature folder changed (a step ticked, a spec written): refresh the rows
-// whose folder it is, and let New agents look for the feature it created.
+// whose folder it is, and let New agents in that folder look for the feature
+// it created.
 window.api.onWorkflowChanged((payload) => {
   const dirs = payload && Array.isArray(payload.dirs) ? payload.dirs : [];
-  refreshAllPhases(dirs.length ? { dirs } : undefined);
-  pinNewAgents();
+  const scope = dirs.length ? { dirs } : undefined;
+  refreshAllPhases(scope);
+  pinNewAgents(scope);
 });
 
 // Event-driven above; this single foreground poll is the correctness floor for

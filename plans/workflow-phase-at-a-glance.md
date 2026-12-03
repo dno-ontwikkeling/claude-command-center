@@ -70,8 +70,8 @@ Both
 - A feature is a non-dot folder directly under `.workflow/`, not named `archive`, `state`, `memory`, `views` or `yagni`, holding `spec.md` or `plan.md` (content rule, so new plugin folders don't show up as features).
 - Docs default is `['.workflow/*']` only (user choice, 2026-12-02). `docs:list` keeps returning the configured folders with the token, so the Folders overlay edits the real config; `groupDocs` expands the token from the listed docs' `folder` values (`.workflow/<slug>`).
 - Archived features live in `.workflow/archive/<slug>/`, not in each feature's own `archive/`. Folders get their own clash helper (no extension split), not `freeName` (`docs.js:369`).
-- Row text: `<label> · <phase> n/m`, with the slug added after the separator when the branch does not end with it (user choice, 2026-12-02). Row DOM: the second line becomes a flex container of `.agent-label` (ellipsis) and `.agent-phase` (`flex-shrink: 0`); `a.labelEl` points at `.agent-label` so `refreshAgentGit` (`renderer/agent-git.mjs:27`) no longer wipes the phase; `data-name` is built from `rowLabel(x)` plus the slug (`renderer/sidebar.js:99`).
-- Phase state is cached in a renderer `Map` keyed by `cwd|slug`, refreshed per key (single request in flight) on boot, `workflow:changed`, the 15 s poll, and track/resume/sleep — never on draw, since `renderSidebar` rebuilds every row on each poll (`renderer/dashboard.js:19-25`). Kept off the agent objects so it is never persisted (`renderer/state.js:137`) or sent to the phone (`renderer/remote-sync.mjs:12-42`).
+- Row text: `<label> · <phase> n/m`, with the slug added after the separator when the branch does not end with it (user choice, 2026-12-02). Row DOM: the second line becomes a flex container of `.agent-label` and `.agent-slug` (both ellipsize) and `.agent-progress` (`phase n/m`, `flex-shrink: 0`), so a long slug is cut before the progress (review round 2); `a.labelEl` points at `.agent-label` so `refreshAgentGit` (`renderer/agent-git.mjs:27`) no longer wipes the phase; `data-name` is built from `rowLabel(x)` plus the slug (`renderer/sidebar.js:99`).
+- Phase state is cached in a renderer `Map` keyed by `cwd|slug` (`renderer/phase-cache.mjs`, depends on `state.js` only), refreshed per key (single request in flight; a trigger during it re-runs the request once) on boot, `workflow:changed`, the 15 s poll, and track/resume/sleep — never on draw, since `renderSidebar` rebuilds every row on each poll (`renderer/dashboard.js:19-25`). Kept off the agent objects so it is never persisted (`renderer/state.js:137`) or sent to the phone (`renderer/remote-sync.mjs:12-42`).
 - `workflow:features` / `workflow:phase` / `workflow:pin` take `{ dir, cwd, … }` like `worktree:remove` and accept `isKnownDir(cwd)` or a cwd that `isRegisteredWorktreeOf(dir, cwd)` confirms for the known project `dir` (`main.js:922-926`, `worktreecheck.js:58-60`), caching only positive results per `dir|cwd`, so sleeping worktree rows work after a restart and the renderer still cannot read arbitrary folders.
 - Watching: its own watcher map (`featurewatch.js`), fed by the same `watch:set` list as git (`renderer/app.js:33-39`), so non-git workspaces are covered. One recursive `fs.watch` on `<dir>/.workflow`; events under `state/`/`memory/` dropped; null `filename` → treat as a change; root `rename` or `'error'` → close and mark pending; pending and not-yet-existing roots re-armed by a 1 s existence check (cheap for ~40 dirs), and arming a root reports it as changed, so the first `spec.md` (which creates `.workflow/`) shows within about a second; 150 ms debounce per root; `workflow:changed { dirs: [] }`. Never watch the worktree folder itself.
 - Close the `.workflow` watcher of a folder before `worktree:remove`, before `workspaces:remove` with `deleteFolder` (`main.js:806-815`), and before renaming anything that contains it; a recursive watch blocks renaming or removing the watched folder on Windows, but not renaming its children.
@@ -110,8 +110,17 @@ Both
   - Forget with delete on a watched worktree and on a watched workspace → folders fully gone.
   - Docs: groups per feature, slug filter, archive + restore with a clash, a locked-file alert; custom-folder project unchanged; stage bar Feature opens the plan, and alerts on a project without `.workflow/*`.
   - Packaged: `npm run dist`, start the built app, no `Cannot find module` in `main.log`.
-  - Narrowest sidebar, dark and light screenshots.
+  - Narrowest sidebar, dark and light screenshots. A main-folder row tracking a long slug (e.g. `workflow-phase-at-a-glance`) cuts the label and slug, never `work n/m`; the stage bar Feature keeps `phase n/m` whole; "Track feature…" → None on the active agent hides the stage bar Feature at once.
   — files: (none) — verify: `npm test && npm run typecheck`
+
+## Follow-ups
+From review round 2 (2026-12-03, `.workflow/state/review-findings.md`); not fixed on this branch.
+- Chooser focus: capture the opener before the features request so closing the modal returns focus to the row (F11).
+- `workflowCwdAllowed`: short-TTL negative cache, so a tracked sleeping row whose worktree was removed outside the app does not spawn `git worktree list` every 15 s (F12).
+- Worktree / workspace removal: keep a `removing` set in main.js and filter it out of `featureWatcher.set`, so a `watch:set` during the removal cannot re-arm the recursive watch (F14). Watch for it in Step 13's Forget-with-delete check.
+- `/cc-manage`: copy the feature folder only when `<planSlug>` follows the row slug rule (lowercase ASCII letters, digits, `-`), since it is substituted into a shell command (F15).
+- Chooser: ignore `e.repeat` on Enter (F16).
+- Linux CI: `test/workflowphase.test.js` real-birthtime test and `test/featurewatch.test.js` fixed-sleep real-watch test have not run on ubuntu-latest yet; inject `stat` / poll instead of sleeping if they flake (F20).
 
 ## Risks
 - A recursive `fs.watch` blocks renaming or removing its watched root on Windows → close it in `worktree:remove` and `workspaces:remove` before deleting, never watch the worktree folder itself, and re-arm by a 1 s existence check (Steps 5–6; framework-docs-researcher).
@@ -191,3 +200,11 @@ Both
   learning: stage.js and agent-git.mjs import each other, so stage.js subscribes to onPhaseChanged on its first updateStageBar() call, not at module top level (TDZ); the segment hides when the cache has nothing to open
 - 2026-12-03 Step 13 — waiting: workflow plugin 0.22.0 not released (installed 0.21.0; plugin origin/main at 0.21.0); run Step 13 after installing it
 - 2026-12-03 Reviewed — round 1 (partial: js-ts and ui-ux reviewers missing), 7 open
+- 2026-12-03 Reviewed — round 2 (all reviewers: 5 core + js-ts + ui-ux), 10 shown, 11 below threshold, 8 false positives dropped
+- 2026-12-03 Triage — fixed F1-F7, parked F8 and seven below-threshold findings under Follow-ups, skipped F9 (renderer keeps its own done-last order; the IPC result order is not a contract) and F10 (the alias names the docs.js concept)
+  red: test/phase-cache.test.mjs → ERR_MODULE_NOT_FOUND renderer/phase-cache.mjs; agent-phase.test.mjs → does not provide an export named 'isUnderDir'; mutation (re-run lines removed) → 3 of 5 phase-cache tests fail
+  green: npm test → ℹ tests 618 / ℹ pass 618 / ℹ fail 0; npm run typecheck → exit 0; static check: all renderer named imports resolve
+  learning: renderer/state.js loads under node --test, so renderer modules that only touch window.api at call time can be tested with a fake window.api; the phase cache moved to renderer/phase-cache.mjs, which removes the stage.js ↔ agent-git.mjs cycle and its deferred subscription
+- 2026-12-03 Step 13 — blocked: workflow plugin 0.22.0 not installed (installed 0.21.0; plugin origin/main still 0.21.0, no v0.22 tag; feat/workflow-docs-folder at 35fd9d5)
+
+- 2026-12-03 F8 — resolved (user choice): the seven generated `plans/*.html` views are untracked and `plans/*.html` is in .gitignore; the files stay on disk

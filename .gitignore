@@ -12,3 +12,6 @@ bundled/*
 .impeccable/mocks/
 .impeccable/questions/
 .impeccable/review/
+
+# Read-only HTML views the workflow plugin regenerates next to each plan
+plans/*.html

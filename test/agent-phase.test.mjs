@@ -1,7 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { normalizeFeature, trackOptions, rowPhase, isValidSlug as rendererIsValidSlug } from '../renderer/agent-phase.mjs';
+import {
+  normalizeFeature,
+  trackOptions,
+  rowPhase,
+  phaseProgress,
+  isUnderDir,
+  isValidSlug as rendererIsValidSlug,
+} from '../renderer/agent-phase.mjs';
 
 const require = createRequire(import.meta.url);
 const { isValidSlug } = require('../workflowphase.js');
@@ -112,40 +119,66 @@ test('trackOptions does not mutate its input', () => {
 // --- rowPhase ------------------------------------------------------------------
 
 const st = (phase, done, total) => ({ slug: 'foo', phase, rel: '.workflow/foo/plan.md', done, total });
+// rowPhase gives the slug and the progress apart (the row ellipsizes only the
+// slug); read together they are what the row shows after the label.
+const text = (p) => [p.slug, p.progress].filter(Boolean).join(' ');
+
+test('rowPhase: the slug and the progress come apart, so only the slug can be cut', () => {
+  assert.deepEqual(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st('work', 4, 9) }), { slug: 'foo', progress: 'work 4/9' });
+  assert.deepEqual(rowPhase({ label: 'feat/foo', branch: 'feat/foo', slug: 'foo', state: st('work', 4, 9) }), { slug: '', progress: 'work 4/9' });
+  assert.deepEqual(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: null }), { slug: '', progress: '' });
+});
+
+test('phaseProgress: phase and count of a feature state, for the row and the stage bar', () => {
+  assert.equal(phaseProgress(st('work', 4, 9)), 'work 4/9');
+  assert.equal(phaseProgress(st('done', 9, 9)), 'done 9/9');
+  assert.equal(phaseProgress(st('brainstorm', 0, 0)), 'brainstorm');
+  assert.equal(phaseProgress(st(null, 4, 9)), '4/9');
+  assert.equal(phaseProgress(st(null, 0, 0)), '');
+  assert.equal(phaseProgress(null), '');
+});
+
+test('isUnderDir: the dir itself or below it, any separator and case', () => {
+  assert.equal(isUnderDir('C:\\wt\\foo', 'C:/wt/foo/'), true);
+  assert.equal(isUnderDir('c:/WT/foo/sub', 'C:\\wt\\foo'), true);
+  assert.equal(isUnderDir('C:/wt/foobar', 'C:/wt/foo'), false);
+  assert.equal(isUnderDir('', 'C:/wt'), false);
+  assert.equal(isUnderDir('C:/wt', ''), false);
+});
 
 test('rowPhase: nothing to show gives an empty string', () => {
   const base = { label: 'feat/foo', branch: 'feat/foo', slug: 'foo' };
-  assert.equal(rowPhase({ ...base, state: null }), '');
-  assert.equal(rowPhase({ ...base, state: undefined }), '');
-  assert.equal(rowPhase({ ...base, state: st('done', 9, 9) }), '');
-  assert.equal(rowPhase({ ...base, slug: '', state: st('work', 4, 9) }), '');
-  assert.equal(rowPhase({ ...base, slug: undefined, state: st('work', 4, 9) }), '');
+  assert.equal(text(rowPhase({ ...base, state: null })), '');
+  assert.equal(text(rowPhase({ ...base, state: undefined })), '');
+  assert.equal(text(rowPhase({ ...base, state: st('done', 9, 9) })), '');
+  assert.equal(text(rowPhase({ ...base, slug: '', state: st('work', 4, 9) })), '');
+  assert.equal(text(rowPhase({ ...base, slug: undefined, state: st('work', 4, 9) })), '');
 });
 
 test('rowPhase: a branch ending with the slug leaves the slug out', () => {
   const base = { label: 'feat/foo', branch: 'feat/foo', slug: 'foo' };
-  assert.equal(rowPhase({ ...base, state: st('work', 4, 9) }), 'work 4/9');
-  assert.equal(rowPhase({ label: 'foo', branch: 'foo', slug: 'foo', state: st('review', 9, 9) }), 'review 9/9');
+  assert.equal(text(rowPhase({ ...base, state: st('work', 4, 9) })), 'work 4/9');
+  assert.equal(text(rowPhase({ label: 'foo', branch: 'foo', slug: 'foo', state: st('review', 9, 9) })), 'review 9/9');
 });
 
 test('rowPhase: a branch that does not end with the slug shows it', () => {
-  assert.equal(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st('work', 4, 9) }), 'foo work 4/9');
+  assert.equal(text(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st('work', 4, 9) })), 'foo work 4/9');
   // "ends with" means the last / segment, not the last characters
-  assert.equal(rowPhase({ label: 'feat/seafood', branch: 'feat/seafood', slug: 'food', state: st('work', 1, 3) }), 'food work 1/3');
+  assert.equal(text(rowPhase({ label: 'feat/seafood', branch: 'feat/seafood', slug: 'food', state: st('work', 1, 3) })), 'food work 1/3');
 });
 
 test('rowPhase: no branch (workspace) or a custom label shows the slug', () => {
-  assert.equal(rowPhase({ label: 'Claude 2', branch: undefined, slug: 'foo', state: st('work', 4, 9) }), 'foo work 4/9');
-  assert.equal(rowPhase({ label: 'My name', branch: 'feat/foo', slug: 'foo', state: st('work', 4, 9) }), 'foo work 4/9');
+  assert.equal(text(rowPhase({ label: 'Claude 2', branch: undefined, slug: 'foo', state: st('work', 4, 9) })), 'foo work 4/9');
+  assert.equal(text(rowPhase({ label: 'My name', branch: 'feat/foo', slug: 'foo', state: st('work', 4, 9) })), 'foo work 4/9');
 });
 
 test('rowPhase: spec only is the phase alone, a missing phase is the count alone', () => {
-  assert.equal(rowPhase({ label: 'feat/foo', branch: 'feat/foo', slug: 'foo', state: st('brainstorm', 0, 0) }), 'brainstorm');
-  assert.equal(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st('brainstorm', 0, 0) }), 'foo brainstorm');
-  assert.equal(rowPhase({ label: 'feat/foo', branch: 'feat/foo', slug: 'foo', state: st(null, 4, 9) }), '4/9');
-  assert.equal(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st(null, 4, 9) }), 'foo 4/9');
+  assert.equal(text(rowPhase({ label: 'feat/foo', branch: 'feat/foo', slug: 'foo', state: st('brainstorm', 0, 0) })), 'brainstorm');
+  assert.equal(text(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st('brainstorm', 0, 0) })), 'foo brainstorm');
+  assert.equal(text(rowPhase({ label: 'feat/foo', branch: 'feat/foo', slug: 'foo', state: st(null, 4, 9) })), '4/9');
+  assert.equal(text(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st(null, 4, 9) })), 'foo 4/9');
 });
 
 test('rowPhase: just the slug with no phase and no count is nothing', () => {
-  assert.equal(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st(null, 0, 0) }), '');
+  assert.equal(text(rowPhase({ label: 'main', branch: 'main', slug: 'foo', state: st(null, 0, 0) })), '');
 });

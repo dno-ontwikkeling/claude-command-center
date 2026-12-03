@@ -1,5 +1,6 @@
 // Pure helpers for the workflow phase shown on an agent row (no DOM, no
-// electron), so they run under `node --test` (test/agent-phase.test.mjs).
+// electron), so they run under `node --test` (test/agent-phase.test.mjs). The
+// cache and the requests behind them live in phase-cache.mjs.
 //
 // Each agent tracks one feature, shaped
 //   { mode: 'slug', slug } | { mode: 'new', since: <epoch ms> } | { mode: 'none' }
@@ -70,26 +71,56 @@ export function trackOptions(features, current) {
 }
 
 /**
- * The text after the label on an agent row: `[slug] [phase] [done/total]`.
- * The slug is left out when the row shows the branch and the branch's last `/`
- * segment is the slug (the label already says it); with a custom label, no
- * branch, or any other branch it is shown. Nothing to say (no feature, `done`,
- * or only the slug) gives ''.
+ * `phase done/total` of a feature state (the result of workflowPhase): either
+ * part alone when the other is missing, '' when both are.
+ * @param {{ phase?: string | null, done?: number, total?: number } | null | undefined} state
+ * @returns {string}
+ */
+export function phaseProgress(state) {
+  if (!state) return '';
+  const rest = [];
+  if (state.phase) rest.push(state.phase);
+  if (typeof state.total === 'number' && state.total > 0) rest.push(`${state.done ?? 0}/${state.total}`);
+  return rest.join(' ');
+}
+
+/**
+ * What follows the label on an agent row, in two parts so the row can
+ * ellipsize the slug and keep the progress whole: `slug` and `progress`
+ * (`[phase] [done/total]`). The slug is left out when the row shows the branch
+ * and the branch's last `/` segment is the slug (the label already says it);
+ * with a custom label, no branch, or any other branch it is shown. Nothing to
+ * say (no feature, `done`, or only the slug) gives two empty strings.
  * @param {{
  *   label?: string | null,
  *   branch?: string | null,
  *   slug?: string | null,
  *   state?: { phase?: string | null, done?: number, total?: number } | null,
  * }} p `label` is what the row shows; `state` is the result of workflowPhase
- * @returns {string}
+ * @returns {{ slug: string, progress: string }}
  */
 export function rowPhase({ label, branch, slug, state }) {
-  if (!state || !slug || state.phase === 'done') return '';
+  const none = { slug: '', progress: '' };
+  if (!state || !slug || state.phase === 'done') return none;
+  const progress = phaseProgress(state);
+  if (!progress) return none;
   const custom = !!label && label !== branch;
   const endsWithSlug = !!branch && !custom && branch.split('/').pop() === slug;
-  const rest = [];
-  if (state.phase) rest.push(state.phase);
-  if (typeof state.total === 'number' && state.total > 0) rest.push(`${state.done ?? 0}/${state.total}`);
-  if (!rest.length) return '';
-  return (endsWithSlug ? rest : [slug, ...rest]).join(' ');
+  return { slug: endsWithSlug ? '' : slug, progress };
+}
+
+/**
+ * True if `cwd` is `dir` itself or nested under it. Path strings only (no fs
+ * access from the renderer); separators and case are normalized, so mixed
+ * slashes and Windows' case-insensitive paths still match.
+ * @param {string | null | undefined} cwd
+ * @param {string | null | undefined} dir
+ * @returns {boolean}
+ */
+export function isUnderDir(cwd, dir) {
+  if (!cwd || !dir) return false;
+  const norm = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const c = norm(cwd);
+  const d = norm(dir);
+  return c === d || c.startsWith(`${d}/`);
 }

@@ -5,7 +5,8 @@ import { ICONS } from './icons.mjs';
 import { state, agents, dormant, agentsForDir, dormantForDir, onStatusChanged, persistAgents, notifyAgentsChanged } from './state.js';
 import { bandModel } from './needs-band.mjs';
 import { openMenu, confirmDialog } from './modals.js';
-import { refreshAgentGit, phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './agent-git.mjs';
+import { refreshAgentGit } from './agent-git.mjs';
+import { phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './phase-cache.mjs';
 import { rowPhase } from './agent-phase.mjs';
 import { activate, renameAgent, sleepAgent, forgetAgent, resume, reorderAgent, forceStatus } from './agents.js';
 import { newAgent } from './worktree.js';
@@ -91,11 +92,20 @@ let filterText = '';
 // ---------------------------------------------------------------------------
 
 // What follows the label on a row, from the phase cache (never fetched here, so
-// a redraw cannot flicker): '' or e.g. 'work 4/9' / 'foo work 4/9'.
-function phaseText(x) {
+// a redraw cannot flicker): { slug, progress }, e.g. { slug: 'foo', progress:
+// 'work 4/9' }; both '' when there is nothing to show.
+function phaseParts(x) {
   const slug = trackedSlug(x);
-  if (!slug) return '';
+  if (!slug) return { slug: '', progress: '' };
   return rowPhase({ label: rowLabel(x), branch: x.branch, slug, state: phaseCache.get(phaseKey(x.cwd, slug)) });
+}
+
+// Fill a row's slug and progress spans; the slug may ellipsize, the progress
+// never does (style.css).
+function paintPhase(slugEl, progressEl, x) {
+  const { slug, progress } = phaseParts(x);
+  if (slugEl.textContent !== slug) slugEl.textContent = slug;
+  if (progressEl.textContent !== progress) progressEl.textContent = progress;
 }
 
 // The filter matches project, label and slug, not the phase word.
@@ -106,10 +116,10 @@ const rowName = (x) => `${projectName(x.dir)} ${rowLabel(x)} ${trackedSlug(x)}`.
 function repaintPhases() {
   for (const row of [...els.list.querySelectorAll('.agent'), ...els.wsList.querySelectorAll('.agent')]) {
     const x = agents.get(row.dataset.id) || dormant.get(row.dataset.id);
-    const span = row.querySelector('.agent-phase');
-    if (!x || !span) continue;
-    const text = phaseText(x);
-    if (span.textContent !== text) span.textContent = text;
+    const slugEl = row.querySelector('.agent-slug');
+    const progressEl = row.querySelector('.agent-progress');
+    if (!x || !slugEl || !progressEl) continue;
+    paintPhase(slugEl, progressEl, x);
     row.dataset.name = rowName(x);
   }
 }
@@ -139,10 +149,12 @@ function rowShell(id, x, dotClass) {
   const label = document.createElement('span');
   label.className = 'agent-label';
   label.textContent = rowLabel(x);
-  const phase = document.createElement('span');
-  phase.className = 'agent-phase';
-  phase.textContent = phaseText(x);
-  sub.append(label, phase);
+  const slugEl = document.createElement('span');
+  slugEl.className = 'agent-slug';
+  const progressEl = document.createElement('span');
+  progressEl.className = 'agent-progress';
+  paintPhase(slugEl, progressEl, x);
+  sub.append(label, slugEl, progressEl);
   text.append(title, sub);
   row.dataset.name = rowName(x);
 

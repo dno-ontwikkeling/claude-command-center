@@ -1,10 +1,11 @@
 'use strict';
 
 import { els } from './dom.js';
-import { state, agents } from './state.js';
+import { state, agents, onAgentsChanged } from './state.js';
 import { confirmDialog, openMenu } from './modals.js';
 import { syncDocsPanel, openDocAt } from './docs-panel.js';
-import { phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './agent-git.mjs';
+import { phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './phase-cache.mjs';
+import { phaseProgress } from './agent-phase.mjs';
 
 // ---------------------------------------------------------------------------
 // Stage toolbar — shows the active agent's branch and per-agent actions
@@ -25,27 +26,29 @@ function activeFeature() {
   return slug ? phaseCache.get(phaseKey(a.cwd, slug)) || null : null;
 }
 
+// `slug · phase n/m`: the slug ellipsizes, the progress stays whole (style.css).
 function updateFeatureSeg() {
   const f = activeFeature();
   els.sbFeatureSeg.hidden = !f;
   if (!f) return;
-  const rest = [];
-  if (f.phase) rest.push(f.phase);
-  if (typeof f.total === 'number' && f.total > 0) rest.push(`${f.done ?? 0}/${f.total}`);
-  const text = rest.length ? `${f.slug} · ${rest.join(' ')}` : f.slug;
-  els.sbFeature.textContent = text;
+  const progress = phaseProgress(f);
+  const slug = document.createElement('span');
+  slug.className = 'ps-feature-slug';
+  slug.textContent = f.slug;
+  const rest = document.createElement('span');
+  rest.className = 'ps-feature-progress';
+  rest.textContent = progress;
+  els.sbFeature.replaceChildren(slug, ...(progress ? [rest] : []));
+  const text = progress ? `${f.slug} · ${progress}` : f.slug;
   els.sbFeature.title = `${text}: open the feature's plan in Docs`;
 }
 
-// agent-git.mjs imports this module, so the subscription waits for the first
-// call (module init has finished by then) instead of running at top level.
-let phaseSubscribed = false;
+// A fetched phase changed, or the active agent tracks another feature (or
+// none) after "Track feature…" or a pin.
+onPhaseChanged(updateFeatureSeg);
+onAgentsChanged(updateFeatureSeg);
 
 export function updateStageBar() {
-  if (!phaseSubscribed) {
-    phaseSubscribed = true;
-    onPhaseChanged(updateFeatureSeg);
-  }
   syncDocsPanel(); // close or reload the docs panel for the newly active agent
   const a = state.activeId && agents.get(state.activeId);
   if (!a) {
