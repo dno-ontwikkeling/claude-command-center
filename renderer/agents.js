@@ -10,6 +10,7 @@ import { confirmDialog, promptText, closeMenu } from './modals.js';
 import { updateStageBar, openSearch } from './stage.js';
 import { setStatus, forceStatus, markActivity, detectPrompts, handleAgentEvent, noteUserInput } from './agent-status.mjs';
 import { setDashboard, syncView } from './view.js';
+import { normalizeFeature } from './agent-phase.mjs';
 
 export { forceStatus };
 
@@ -64,7 +65,9 @@ document.addEventListener('mousedown', (e) => {
 // `opts` comes from a phone-initiated spawn: `background` adds the agent
 // without switching the desktop's visible terminal; `cols`/`rows` size the pty
 // for the phone from the start; `prompt` is a first prompt for a new session
-// (a `/command` spawn), ignored on resume. Returns the agent id.
+// (a `/command` spawn), ignored on resume; `feature` is the feature the new
+// session tracks (see agent-phase.mjs; a restore carries its own). Returns the
+// agent id.
 export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
   let id, label;
   if (restore) {
@@ -212,6 +215,7 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
     label,
     customLabel: restore?.customLabel || null,
     sessionId: restore?.sessionId || null,
+    feature: normalizeFeature(restore ? restore.feature : opts.feature, Date.now()),
     used: !!restore, // a restored agent was already used (that's why it persisted)
     term,
     fit,
@@ -259,6 +263,9 @@ export function resume(id, opts = {}) {
       label: d.label,
       customLabel: d.customLabel,
       order: d.order,
+      // Resuming a New record starts its search now, so a feature created
+      // while it slept is not pinned by mistake.
+      feature: d.feature?.mode === 'new' ? { mode: 'new', since: Date.now() } : d.feature,
     },
     opts
   );
@@ -585,16 +592,25 @@ async function takeOver(id) {
   a.term.focus();
 }
 
+// `/command` spawn `feature` ({"slug"} | {"new": true} | absent) as an agent
+// feature. Absent (phone spawns too) is None. Never asks anything: this runs
+// under the 5 s command timeout.
+function featureFromCommand(f) {
+  if (f && typeof f === 'object' && f.new === true) return { mode: 'new', since: Date.now() };
+  if (f && typeof f === 'object' && typeof f.slug === 'string') return { mode: 'slug', slug: f.slug };
+  return { mode: 'none' };
+}
+
 const remoteCommands = {
   // Phone and `/command` spawns follow the desktop's bypass setting (spawn()
   // reads it), and never steal the desktop's visible terminal. A `/command`
   // spawn passes `kind`: a workspace it just registered may not be in
   // state.workspacesData yet (projects:changed redraws the row). `prompt` is
   // the new session's first prompt.
-  async spawn({ dir, cwd, cols, rows, prompt, kind }) {
+  async spawn({ dir, cwd, cols, rows, prompt, kind, feature }) {
     const workspace = kind ? kind === 'workspace' : state.workspacesData.some((w) => w.dir === dir);
     const branch = workspace ? null : await window.api.gitBranch(cwd);
-    const id = spawn(dir, cwd, branch, cwd === dir, null, { background: true, cols, rows, prompt });
+    const id = spawn(dir, cwd, branch, cwd === dir, null, { background: true, cols, rows, prompt, feature: featureFromCommand(feature) });
     return { id };
   },
   // `/command` forget: every session in one folder (live and sleeping) goes

@@ -1,6 +1,7 @@
 'use strict';
 
 import { log } from './logger.js';
+import { normalizeFeature } from './agent-phase.mjs';
 
 // Shared mutable state. Maps are exported directly (mutated in place). Values
 // that get reassigned live on the `state` object so importers see live updates
@@ -117,6 +118,7 @@ export function record(id, a) {
     label: a.label,
     order: a.order ?? 0,
     lastActive: a.lastActive || Date.now(),
+    feature: normalizeFeature(a.feature, Date.now()),
   };
 }
 
@@ -144,6 +146,8 @@ export function persistAgents() {
 export function loadDormant() {
   const saved = readLocalJson(STORE_KEY, []);
   for (const r of saved) {
-    if (r && r.id && r.sessionId) dormant.set(r.id, r);
+    // Records saved before the tracked feature existed, or with a malformed
+    // one, load as None.
+    if (r && r.id && r.sessionId) dormant.set(r.id, { ...r, feature: normalizeFeature(r.feature, Date.now()) });
   }
 }

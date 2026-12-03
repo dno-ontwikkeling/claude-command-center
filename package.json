@@ -56,6 +56,8 @@
       "spawnargs.js",
       "ccommand.js",
       "claudetrust.js",
+      "workflowphase.js",
+      "featurewatch.js",
       "build/icon.png",
       "renderer/**",
       "hooks/**",

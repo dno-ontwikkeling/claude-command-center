@@ -1,9 +1,11 @@
 'use strict';
 
 import { els } from './dom.js';
-import { state, agents } from './state.js';
+import { state, agents, onAgentsChanged } from './state.js';
 import { confirmDialog, openMenu } from './modals.js';
-import { syncDocsPanel } from './docs-panel.js';
+import { syncDocsPanel, openDocAt } from './docs-panel.js';
+import { phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './phase-cache.mjs';
+import { phaseProgress } from './agent-phase.mjs';
 
 // ---------------------------------------------------------------------------
 // Stage toolbar — shows the active agent's branch and per-agent actions
@@ -15,6 +17,36 @@ import { syncDocsPanel } from './docs-panel.js';
 // — e.g. fetch on A, switch to B, fetch on B — can't reset each other's
 // shared button state, and updateStageBar won't re-enable a running button.
 const gitInFlight = new Set();
+
+// The feature the active agent tracks, from the phase cache (never fetched
+// here): null when it tracks none or the cache has nothing to open.
+function activeFeature() {
+  const a = state.activeId && agents.get(state.activeId);
+  const slug = trackedSlug(a);
+  return slug ? phaseCache.get(phaseKey(a.cwd, slug)) || null : null;
+}
+
+// `slug · phase n/m`: the slug ellipsizes, the progress stays whole (style.css).
+function updateFeatureSeg() {
+  const f = activeFeature();
+  els.sbFeatureSeg.hidden = !f;
+  if (!f) return;
+  const progress = phaseProgress(f);
+  const slug = document.createElement('span');
+  slug.className = 'ps-feature-slug';
+  slug.textContent = f.slug;
+  const rest = document.createElement('span');
+  rest.className = 'ps-feature-progress';
+  rest.textContent = progress;
+  els.sbFeature.replaceChildren(slug, ...(progress ? [rest] : []));
+  const text = progress ? `${f.slug} · ${progress}` : f.slug;
+  els.sbFeature.title = `${text}: open the feature's plan in Docs`;
+}
+
+// A fetched phase changed, or the active agent tracks another feature (or
+// none) after "Track feature…" or a pin.
+onPhaseChanged(updateFeatureSeg);
+onAgentsChanged(updateFeatureSeg);
 
 export function updateStageBar() {
   syncDocsPanel(); // close or reload the docs panel for the newly active agent
@@ -50,6 +82,7 @@ export function updateStageBar() {
     del.textContent = `−${d.removed}`;
     els.sbChanges.replaceChildren(add, ' ', del);
   }
+  updateFeatureSeg();
   // git actions only make sense on a real branch (worktree / repo checkout).
   const noGit = !a.branch;
   els.sbFetch.disabled = noGit || gitInFlight.has('fetch');
@@ -180,6 +213,10 @@ els.sbEditorCaret.addEventListener('click', (ev) => {
 els.sbFetch.addEventListener('click', () => runGit('fetch', 'Fetch'));
 els.sbPull.addEventListener('click', () => runGit('pull', 'Pull'));
 els.sbFind.addEventListener('click', () => openSearch());
+els.sbFeature.addEventListener('click', () => {
+  const f = activeFeature();
+  if (f && f.rel) openDocAt(f.rel);
+});
 
 // ---------------------------------------------------------------------------
 // Find-in-terminal — drives the active agent's SearchAddon.

@@ -193,6 +193,12 @@ not), and go to step 5.
 Work through the approved rows in order. If a step fails, stop that row,
 record the error, and go on with the next row. Never retry with another name.
 
+**The plan's feature folder.** The plan this chat is about lives at
+`.workflow/<planSlug>/plan.md` in the current folder; otherwise take
+`<planSlug>` from the spec or plan path the chat names
+(`<src>/.workflow/<planSlug>/...`). `<src>` is the folder that holds that
+`.workflow/`. If the folder does not exist, no row gets a copy.
+
 **Worktree row:**
 
 ```bash
@@ -205,9 +211,22 @@ git -C "<dir>" config "branch.feat/<slug>.ccBase" "$(git -C "<folder>" rev-parse
 ```
 
 `--no-track` keeps the new branch from tracking `origin/<default>`; the first
-`git push -u` sets its real upstream. `ccBase` records the commit the branch
+push with `-u` sets its real upstream. `ccBase` records the commit the branch
 started from, so `/cc-clean-worktrees` can tell a fresh worktree from a merged
 one.
+
+Then copy the plan's feature folder into the worktree (only if it exists),
+never overwriting, and keep it out of `git status` unless the base ref
+already ignores `.workflow/`:
+
+```bash
+mkdir -p "<folder>/.workflow"
+cp -rn "<src>/.workflow/<planSlug>" "<folder>/.workflow/"
+git -C "<folder>" check-ignore -q .workflow/ || echo ".workflow/" >> "$(git -C "<folder>" rev-parse --git-path info/exclude)"
+```
+
+`cp -n` skips files that already exist; that is not an error. Do not stage,
+commit or publish the copy: it stays local to the worktree.
 
 **Workspace row:**
 
@@ -221,15 +240,22 @@ mkdir "<folder>"
 **Then start the session** (every row). `dir` is the project `dir` exactly as
 `config` gave it (for a workspace row: the new folder), `cwd` is the folder,
 and `prompt` is the first prompt as a JSON string (escape `"` as `\"`,
-`\` as `\\`, and line breaks as `\n`):
+`\` as `\\`, and line breaks as `\n`). `feature` is the feature the session
+tracks:
+
+- `"feature": {"slug": "<slug>"}` only when the row's slug equals the folder
+  just copied (`<planSlug>`), or, for a project-folder or workspace row, an
+  existing feature folder `.workflow/<slug>/` in that folder;
+- `"feature": {"new": true}` otherwise: the session tracks the feature its
+  own brainstorm or plan creates.
 
 ```bash
 node "$CC_CLI" spawn <<'CC_ARGS_EOF'
-{"dir": "<project dir or workspace folder>", "cwd": "<folder>", "prompt": "<first prompt as a JSON string>"}
+{"dir": "<project dir or workspace folder>", "cwd": "<folder>", "prompt": "<first prompt as a JSON string>", "feature": <feature object>}
 CC_ARGS_EOF
 ```
 
-It prints `{ "id", "dir", "cwd", "kind" }`. The session appears in CC's
+It prints `{ "id", "dir", "cwd", "kind", "feature" }` (the tracked feature). The session appears in CC's
 sidebar under its project or workspace and starts on the prompt; the user's
 active terminal does not switch. CC also pre-accepts Claude's "trust this
 folder?" prompt for the folder.
@@ -240,9 +266,9 @@ hand.
 
 ## 6. Report
 
-Show the table again with a result per row: `created` (with the session id),
-`skipped: <reason>`, `conflict: <reason>` or `failed: <step and error>`.
-Then:
+Show the table again with a result per row: `created` (with the session id and
+its tracked feature: the slug, or `new`), `skipped: <reason>`,
+`conflict: <reason>` or `failed: <step and error>`. Then:
 
 - where the sessions are (CC sidebar, under each project or workspace);
 - if a new session still shows a "trust this folder?" prompt, accept it once

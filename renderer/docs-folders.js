@@ -2,6 +2,7 @@
 
 import { els } from './dom.js';
 import { ICONS } from './icons.mjs';
+import { WORKFLOW_TOKEN } from './docs-view.mjs';
 
 // ---------------------------------------------------------------------------
 // Docs settings overlay — edit which folders and file types the Docs panel
@@ -49,11 +50,23 @@ function showError(msg) {
   els.dfError.hidden = !msg;
 }
 
+// The `.workflow/*` token (WORKFLOW_TOKEN) is saved as is; only its display is friendlier.
+
+function folderName(folder) {
+  if (folder === '.') return 'Project root';
+  return folder === WORKFLOW_TOKEN ? 'Workflow features' : folder;
+}
+
+function folderHint(folder) {
+  if (folder === '.') return 'Files directly in the project folder';
+  return folder === WORKFLOW_TOKEN ? 'Every feature folder under .workflow/ (.workflow/*)' : folder;
+}
+
 function render() {
   if (!draft.length) {
     const li = document.createElement('li');
     li.className = 'pm-empty';
-    li.textContent = 'No folders: the panel will list plans and reviews.';
+    li.textContent = 'No folders: the panel will list workflow features.';
     els.dfList.replaceChildren(li);
     return;
   }
@@ -66,8 +79,8 @@ function render() {
       icon.innerHTML = ICONS.folder; // trusted literal from icons.mjs
       const name = document.createElement('span');
       name.className = 'pm-label';
-      name.textContent = folder === '.' ? 'Project root' : folder; // user text: textContent only
-      name.title = folder === '.' ? 'Files directly in the project folder' : folder;
+      name.textContent = folderName(folder); // user text: textContent only
+      name.title = folderHint(folder);
       const del = document.createElement('button');
       del.className = 'icon-btn pm-del';
       del.innerHTML = ICONS.trash;

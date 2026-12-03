@@ -139,3 +139,40 @@ test('cc-manage first prompt is the chosen command plus the brief, under 8,000 c
   assert.match(text, /under 8,000\s+characters/);
   assert.doesNotMatch(text, /`\/<skill> <brief>`/);
 });
+
+// cc-manage hands the plan's own feature folder to the new worktrees and says
+// which feature each spawned session tracks. It never commits.
+
+test('cc-manage step 5 copies the feature folder into worktree rows only, without overwriting', () => {
+  const step5 = section(read('cc-manage'), 5);
+  const worktree = step5.slice(step5.indexOf('**Worktree row:**'), step5.indexOf('**Workspace row:**'));
+  assert.match(worktree, /cp -rn "[^"\n]*\.workflow\/<[\w-]+>" "<folder>\/\.workflow\/?"/, 'no-overwrite copy of the feature folder into the worktree');
+  assert.doesNotMatch(step5.slice(step5.indexOf('**Workspace row:**')), /cp -r/, 'workspace and project-folder rows get no copy');
+  assert.match(step5, /\.workflow\/<[\w-]+>\/plan\.md/, 'finds the plan the chat is about');
+});
+
+test('cc-manage step 5 keeps the copied folder out of git status through info/exclude', () => {
+  const step5 = section(read('cc-manage'), 5);
+  assert.match(step5, /git -C "<folder>" check-ignore -q \.workflow\//);
+  assert.match(step5, /\$\(git -C "<folder>" rev-parse --git-path info\/exclude\)/);
+  assert.match(step5, /\.workflow\/[^\n]*>>[^\n]*info\/exclude|>>[^\n]*\$\(git -C "<folder>" rev-parse --git-path info\/exclude\)/);
+});
+
+test('cc-manage step 5 passes the feature to spawn: slug only when the row slug equals the copied folder', () => {
+  const step5 = section(read('cc-manage'), 5);
+  const blocks = [...step5.matchAll(/node "\$CC_CLI" spawn <<'CC_ARGS_EOF'\r?\n([\s\S]*?)\r?\nCC_ARGS_EOF/g)];
+  assert.equal(blocks.length, 1);
+  assert.match(blocks[0][1], /"feature":/, 'spawn JSON carries feature');
+  assert.ok(step5.includes('"feature": {"slug": "<slug>"}'), 'slug form');
+  assert.ok(step5.includes('"feature": {"new": true}'), 'new form');
+  assert.match(step5, /only\s+when\s+the\s+row's\s+slug\s+equals/i);
+});
+
+test('cc-manage reports the tracked feature per row', () => {
+  assert.match(section(read('cc-manage'), 6), /tracked\s+feature/i);
+});
+
+test('cc-manage never commits or pushes', () => {
+  const text = read('cc-manage');
+  assert.doesNotMatch(text, /git (add|commit|push)/);
+});

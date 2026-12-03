@@ -2,12 +2,15 @@
 
 import { els } from './dom.js';
 import { ICONS } from './icons.mjs';
-import { state, agents, dormant, agentsForDir, dormantForDir, onStatusChanged } from './state.js';
+import { state, agents, dormant, agentsForDir, dormantForDir, onStatusChanged, persistAgents, notifyAgentsChanged } from './state.js';
 import { bandModel } from './needs-band.mjs';
 import { openMenu, confirmDialog } from './modals.js';
 import { refreshAgentGit } from './agent-git.mjs';
-import { activate, renameAgent, sleepAgent, forgetAgent, resume, reorderAgent, forceStatus, spawn } from './agents.js';
+import { phaseCache, phaseKey, trackedSlug, onPhaseChanged } from './phase-cache.mjs';
+import { rowPhase } from './agent-phase.mjs';
+import { activate, renameAgent, sleepAgent, forgetAgent, resume, reorderAgent, forceStatus } from './agents.js';
 import { newAgent } from './worktree.js';
+import { startSession, chooseFeature } from './start-session.js';
 import { setDashboard } from './view.js';
 
 // ---------------------------------------------------------------------------
@@ -50,6 +53,20 @@ async function forgetFlow(id) {
   if (notes.length) await confirmDialog('Forget agent', notes.join('\n\n'), { alert: true });
 }
 
+// "Track feature…" from a row menu: the same chooser as starting a session, with
+// the current choice marked. The row may have slept, woken or been forgotten
+// while the chooser was open, so the agent is looked up again after the pick.
+async function trackFlow(id) {
+  const a = agents.get(id) || dormant.get(id);
+  if (!a) return;
+  const feature = await chooseFeature(a.dir, a.cwd, a.feature, { always: true });
+  const now = agents.get(id) || dormant.get(id);
+  if (!feature || !now) return;
+  now.feature = feature;
+  persistAgents();
+  notifyAgentsChanged();
+}
+
 // A filled dot coloured per status (`st-idle`/`st-busy`/`st-needs`/`st-done`),
 // mirroring the row's own status dot so the "Set status" menu shows the exact
 // indicator each choice applies. Colour comes from CSS (theme-aware) via the
@@ -74,9 +91,43 @@ let filterText = '';
 // Rows
 // ---------------------------------------------------------------------------
 
-// Shared skeleton: signal square, project name over the label, state word, ⋮.
-// The state word's text comes from CSS keyed on the square's class, so it
-// follows setStatus without a re-render.
+// What follows the label on a row, from the phase cache (never fetched here, so
+// a redraw cannot flicker): { slug, progress }, e.g. { slug: 'foo', progress:
+// 'work 4/9' }; both '' when there is nothing to show.
+function phaseParts(x) {
+  const slug = trackedSlug(x);
+  if (!slug) return { slug: '', progress: '' };
+  return rowPhase({ label: rowLabel(x), branch: x.branch, slug, state: phaseCache.get(phaseKey(x.cwd, slug)) });
+}
+
+// Fill a row's slug and progress spans; the slug may ellipsize, the progress
+// never does (style.css).
+function paintPhase(slugEl, progressEl, x) {
+  const { slug, progress } = phaseParts(x);
+  if (slugEl.textContent !== slug) slugEl.textContent = slug;
+  if (progressEl.textContent !== progress) progressEl.textContent = progress;
+}
+
+// The filter matches project, label and slug, not the phase word.
+const rowName = (x) => `${projectName(x.dir)} ${rowLabel(x)} ${trackedSlug(x)}`.trim().toLowerCase();
+
+// The phase spans update in place when a response lands (or the branch
+// changes), so a poll never rebuilds the sidebar for it.
+function repaintPhases() {
+  for (const row of [...els.list.querySelectorAll('.agent'), ...els.wsList.querySelectorAll('.agent')]) {
+    const x = agents.get(row.dataset.id) || dormant.get(row.dataset.id);
+    const slugEl = row.querySelector('.agent-slug');
+    const progressEl = row.querySelector('.agent-progress');
+    if (!x || !slugEl || !progressEl) continue;
+    paintPhase(slugEl, progressEl, x);
+    row.dataset.name = rowName(x);
+  }
+}
+onPhaseChanged(repaintPhases);
+
+// Shared skeleton: signal square, project name over the label (and, after it,
+// the workflow phase), state word, ⋮. The state word's text comes from CSS
+// keyed on the square's class, so it follows setStatus without a re-render.
 function rowShell(id, x, dotClass) {
   const row = document.createElement('li');
   row.className = 'agent';
@@ -88,15 +139,24 @@ function rowShell(id, x, dotClass) {
 
   const text = document.createElement('span');
   text.className = 'agent-text';
-  text.title = x.cwd;
+  const slug = trackedSlug(x);
+  text.title = slug ? `${x.cwd}\nFeature: ${slug}` : x.cwd;
   const title = document.createElement('span');
   title.className = 'agent-title';
   title.textContent = projectName(x.dir);
   const sub = document.createElement('span');
   sub.className = 'agent-sub';
-  sub.textContent = rowLabel(x);
+  const label = document.createElement('span');
+  label.className = 'agent-label';
+  label.textContent = rowLabel(x);
+  const slugEl = document.createElement('span');
+  slugEl.className = 'agent-slug';
+  const progressEl = document.createElement('span');
+  progressEl.className = 'agent-progress';
+  paintPhase(slugEl, progressEl, x);
+  sub.append(label, slugEl, progressEl);
   text.append(title, sub);
-  row.dataset.name = `${title.textContent} ${sub.textContent}`.toLowerCase();
+  row.dataset.name = rowName(x);
 
   const word = document.createElement('span');
   word.className = 'agent-state';
@@ -106,13 +166,13 @@ function rowShell(id, x, dotClass) {
   kebab.innerHTML = ICONS.kebab;
 
   row.append(dot, text, word, kebab);
-  return { row, dot, sub, kebab };
+  return { row, dot, sub, label, kebab };
 }
 
 function buildAgentRow(id, a) {
-  const { row, dot, sub, kebab } = rowShell(id, a, a.status);
+  const { row, dot, sub, label, kebab } = rowShell(id, a, a.status);
   a.dotEl = dot;
-  a.labelEl = sub; // refreshAgentGit updates the branch label in place
+  a.labelEl = label; // refreshAgentGit updates the branch label in place, the phase next to it stays
   kebab.title = 'Agent options';
 
   // Lazily populate the git cache the first time this agent's row is built (a
@@ -151,6 +211,7 @@ function buildAgentRow(id, a) {
     e.stopPropagation();
     openMenu(kebab, [
       { label: 'Rename', icon: ICONS.pencil, action: () => renameAgent(id) },
+      { label: 'Track feature…', icon: ICONS.docs, action: () => trackFlow(id) },
       { label: 'Sleep', icon: ICONS.moon, action: () => sleepAgent(id) },
       {
         label: 'Set status',
@@ -183,6 +244,7 @@ function buildDormantRow(id, d) {
     e.stopPropagation();
     openMenu(kebab, [
       { label: 'Rename', icon: ICONS.pencil, action: () => renameAgent(id) },
+      { label: 'Track feature…', icon: ICONS.docs, action: () => trackFlow(id) },
       { label: 'Resume', icon: ICONS.play, action: () => resume(id) },
       { label: 'Forget', icon: ICONS.xCircle, danger: true, action: () => forgetFlow(id) },
     ]);
@@ -369,7 +431,7 @@ function openNewAgentMenu(anchor, kind) {
   const items = list.map((x) => ({
     label: x.name,
     icon: isWs ? ICONS.folder : ICONS.branch,
-    action: () => (isWs ? spawn(x.dir, x.dir, null, true) : newAgent(x)),
+    action: () => (isWs ? startSession(x.dir, x.dir, null, true) : newAgent(x)),
   }));
   items.push({
     label: isWs ? 'Manage workspaces' : 'Manage projects',

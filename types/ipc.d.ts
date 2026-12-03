@@ -39,6 +39,24 @@ export type DiffResult =
 /** A file type the Docs panel can list and render. */
 export type DocExt = '.md' | '.html' | '.txt';
 
+/** The workflow lifecycle word from a feature's `Phase:` line. */
+type WorkflowPhase = 'brainstorm' | 'plan' | 'work' | 'review' | 'done';
+
+/** `workflow:features` — one feature folder; `phase` is null when it has no `Phase:` line. */
+interface WorkflowFeature {
+  slug: string;
+  phase: WorkflowPhase | null;
+}
+
+/** `workflow:phase` — `rel` is the doc the phase came from (`.workflow/<slug>/plan.md` or `spec.md`). */
+interface WorkflowFeatureState {
+  slug: string;
+  phase: WorkflowPhase | null;
+  rel: string;
+  done: number;
+  total: number;
+}
+
 /** One doc in a configured folder or its archive/ (`docs:list`). */
 export interface DocEntry {
   /** relative to the agent cwd, '/' separated: "plans/x.md", "plans/archive/x.md", "README.md" */
@@ -128,6 +146,12 @@ export interface SpawnOpts {
   prompt?: string;
 }
 
+/** `/command` spawn `feature`: track an existing feature folder, or pin the first one created. */
+export type CommandFeature = { slug: string } | { new: true };
+
+/** The feature an agent tracks (live agent and dormant record). */
+export type AgentFeature = { mode: 'slug'; slug: string } | { mode: 'new'; since: number } | { mode: 'none' };
+
 /** One agent as mirrored to the phone (renderer -> main -> phone). */
 export interface RemoteAgent {
   id: string;
@@ -155,7 +179,16 @@ export type RemoteCommand =
       reqId: number;
       op: 'spawn';
       /** phone: cols/rows. `/command` (ccommand.js): prompt and kind instead. */
-      args: { dir: string; cwd: string; cols?: number; rows?: number; prompt?: string; kind?: 'project' | 'workspace' };
+      args: {
+        dir: string;
+        cwd: string;
+        cols?: number;
+        rows?: number;
+        prompt?: string;
+        kind?: 'project' | 'workspace';
+        /** `/command` only: the feature the session tracks (absent → none). */
+        feature?: CommandFeature;
+      };
     }
   | { reqId: number; op: 'resume'; args: { id: string; cols?: number; rows?: number } }
   | { reqId: number; op: 'kill'; args: { id: string } }
@@ -280,6 +313,18 @@ export interface Api {
   // git-change watchers
   setWatchDirs(dirs: string[]): void;
   onGitChanged(cb: (payload: { dir: string | null }) => void): void;
+
+  // workflow phase at a glance. `dir` = the owning project/workspace root, `cwd` = the agent's folder
+  // (a worktree of `dir` is accepted). Every call resolves to null when refused: unknown cwd,
+  // invalid slug, or a non-finite `since`.
+  /** Features under `<cwd>/.workflow/`, `done` ones last; null when refused. */
+  workflowFeatures(dir: string, cwd: string): Promise<WorkflowFeature[] | null>;
+  /** One feature's phase and step count; null when refused or the feature is missing/archived. */
+  workflowPhase(dir: string, cwd: string, slug: string): Promise<WorkflowFeatureState | null>;
+  /** Slug of the earliest feature created at or after `since` (epoch ms, 2 s slack); null when none or refused. */
+  workflowPin(dir: string, cwd: string, since: number): Promise<string | null>;
+  /** `<dir>/.workflow` changed for these watched folders (state/ and memory/ writes send nothing). */
+  onWorkflowChanged(cb: (payload: { dirs: string[] }) => void): void;
 
   // agents
   spawn(id: string, cwd: string, opts: SpawnOpts): Promise<void>;

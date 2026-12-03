@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 // The renderer has no DOM tests. This guards the wiring instead: every element
 // renderer/dom.js looks up by ID must still exist in index.html, so a markup
@@ -15,4 +15,26 @@ test('every ID in renderer/dom.js exists in renderer/index.html', () => {
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
   const missing = ids.filter((id) => !htmlIds.has(id));
   assert.deepEqual(missing, []);
+});
+
+// The "Track feature" chooser is desktop-only. Every desktop spawn goes through
+// startSession() (renderer/start-session.js); only agents.js (which defines
+// spawn and uses it for resume and for phone and /command spawns) and
+// start-session.js may call spawn() themselves, and agents.js must never import
+// the chooser: remote spawns run under a 5 s timeout and cannot wait on a modal.
+test('only agents.js and start-session.js call spawn(); agents.js does not import start-session.js', () => {
+  const dir = new URL('../renderer/', import.meta.url);
+  const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const callers = readdirSync(dir)
+    .filter((f) => /\.(js|mjs)$/.test(f))
+    .filter((f) => /(^|[^\w.$])spawn\(/.test(strip(read(`renderer/${f}`))))
+    .sort();
+  assert.deepEqual(callers, ['agents.js', 'start-session.js']);
+  assert.doesNotMatch(read('renderer/agents.js'), /start-session/);
+});
+
+test('the #track-overlay chooser exists with listbox semantics', () => {
+  const html = read('renderer/index.html');
+  assert.match(html, /id="track-overlay"/);
+  assert.match(html, /id="track-list"[^>]*role="listbox"/);
 });

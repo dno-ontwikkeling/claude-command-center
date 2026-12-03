@@ -3,20 +3,21 @@
 // Entry point. Imports wire up each module's event listeners as a side effect;
 // this file only kicks off the initial render and the periodic refresh.
 
-import { agents, state, loadDormant, onAgentsChanged } from './state.js';
+import { agents, dormant, state, loadDormant, onAgentsChanged } from './state.js';
 import { els } from './dom.js';
 import { initTheme } from './settings.js';
 import { renderSidebar } from './sidebar.js';
 import { refreshProjects } from './dashboard.js';
 import { syncView } from './view.js';
 import { refreshAllAgentsGit } from './agent-git.mjs';
+import { refreshAllPhases, pinNewAgents } from './phase-cache.mjs';
 import { setStatus } from './agent-status.mjs';
 import { startRemoteSync } from './agents.js';
 import { installGlobalHandlers, log } from './logger.js';
 import './stage.js'; // stage toolbar + find-in-terminal wiring
 import './diff.js'; // GitKraken-style diff viewer wiring
 import './prompts.js'; // smart prompts button wiring
-import './docs-panel.js'; // plans and reviews panel wiring
+import './docs-panel.js'; // workflow docs panel wiring
 
 // ---------------------------------------------------------------------------
 // Boot
@@ -35,17 +36,27 @@ function syncWatch() {
   for (const p of state.projectsData) dirs.add(p.dir);
   for (const w of state.workspacesData) dirs.add(w.dir);
   for (const a of agents.values()) if (a.cwd) dirs.add(a.cwd);
+  // Sleeping rows too, so their phase follows the files (also the 15 s poll).
+  for (const d of dormant.values()) if (d.cwd) dirs.add(d.cwd);
   window.api.setWatchDirs([...dirs]);
 }
 
 onAgentsChanged(() => {
   renderSidebar();
   syncWatch();
+  // Track, resume and sleep land here: fetch the phase of any row not cached yet
+  // and let New agents look for their feature.
+  refreshAllPhases({ missingOnly: true });
+  pinNewAgents();
 });
 syncView(); // no agent yet: the stage opens on the dashboard
 loadDormant(); // resumable sessions from the previous run, shown as dormant rows
 startRemoteSync(); // first agents snapshot for the phone app, dormant rows included
-refreshProjects().then(syncWatch);
+refreshProjects().then(() => {
+  syncWatch();
+  refreshAllPhases(); // sleeping rows from the last run show their phase at once
+  pinNewAgents();
+});
 window.api.onProjectsChanged(() => refreshProjects());
 
 // A git change in a watched repo (branch switch, commit, staging) pushes here.
@@ -60,6 +71,16 @@ window.api.onGitChanged((payload) => {
   refreshAllAgentsGit(dir || undefined);
 });
 
+// A feature folder changed (a step ticked, a spec written): refresh the rows
+// whose folder it is, and let New agents in that folder look for the feature
+// it created.
+window.api.onWorkflowChanged((payload) => {
+  const dirs = payload && Array.isArray(payload.dirs) ? payload.dirs : [];
+  const scope = dirs.length ? { dirs } : undefined;
+  refreshAllPhases(scope);
+  pinNewAgents(scope);
+});
+
 // Event-driven above; this single foreground poll is the correctness floor for
 // cases fs.watch can't see (e.g. a worktree whose .git is a file), and covers
 // both refreshProjects and the per-agent git cache so we don't run two
@@ -69,6 +90,8 @@ window.api.onGitChanged((payload) => {
 function refreshAllForeground() {
   refreshProjects();
   refreshAllAgentsGit();
+  refreshAllPhases();
+  pinNewAgents();
 }
 setInterval(() => {
   if (document.visibilityState === 'visible') refreshAllForeground();

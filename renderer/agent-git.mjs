@@ -7,11 +7,14 @@
 // the cache, and this module refreshes it out-of-band (lazily when a row first
 // appears, on demand, and via app.js's shared foreground timer/event-driven
 // git:changed handler — no timer of its own here). Split out of sidebar.js so
-// the render path stays purely git-free.
+// the render path stays purely git-free. The workflow phase has its own cache
+// (phase-cache.mjs).
 // ---------------------------------------------------------------------------
 
 import { agents, state } from './state.js';
 import { updateStageBar, refreshAheadBehind } from './stage.js';
+import { isUnderDir } from './agent-phase.mjs';
+import { emitPhaseChanged } from './phase-cache.mjs';
 
 // Refresh one agent's cached branch + diffstat, updating its row in place.
 // `_gitBusy` dedupes concurrent fetches; `_gitFetched` gates the lazy first pull.
@@ -25,6 +28,7 @@ export function refreshAgentGit(id, a) {
       if (b && b !== a.branch) {
         a.branch = b;
         if (a.labelEl && !a.customLabel) a.labelEl.textContent = b;
+        emitPhaseChanged(); // whether the row names its slug depends on the branch
       }
       if (d) a.diffStat = d;
       if (id === state.activeId) {
@@ -35,17 +39,6 @@ export function refreshAgentGit(id, a) {
     .finally(() => {
       a._gitBusy = false;
     });
-}
-
-// True if `cwd` is `dir` itself or nested under it. Path-string comparison
-// only (no fs access from the renderer); normalizes separators and case so it
-// still works with mixed slashes and Windows' case-insensitive paths.
-function isUnderDir(cwd, dir) {
-  if (!cwd || !dir) return false;
-  const norm = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-  const c = norm(cwd);
-  const d = norm(dir);
-  return c === d || c.startsWith(`${d}/`);
 }
 
 // `dir`, when given, scopes the refresh to agents whose cwd is under that dir —

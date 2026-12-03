@@ -51,6 +51,8 @@ const { createConnectionHandler, createSizeTracker, createModeTracker } = requir
 const transcript = require('./transcript');
 const remotefs = require('./remotefs');
 const docs = require('./docs');
+const workflowPhase = require('./workflowphase');
+const { createFeatureWatcher } = require('./featurewatch');
 const { createRemoteServer } = require('./remoteserver');
 const { loadOrCreateCert, regenerateCert } = require('./remotecert');
 const remoteAuth = require('./remoteauth');
@@ -685,6 +687,32 @@ function watchGitDirs(dirs) {
 }
 
 // ---------------------------------------------------------------------------
+// Workflow feature watcher — pushes 'workflow:changed { dirs }' when a watched
+// folder's `.workflow/` changes (see featurewatch.js). Fed by the same
+// 'watch:set' list as the git watchers, so non-git workspaces are covered.
+// ---------------------------------------------------------------------------
+
+const featureWatcher = createFeatureWatcher({
+  onChange: (dirs) => sendToRenderer('workflow:changed', { dirs }),
+});
+
+// Guard for the workflow:* handlers. `cwd` is accepted when it is a known dir,
+// or when git lists it as a linked worktree of the known project `dir` (a
+// sleeping worktree row is not "known" after a restart, same as worktree:remove).
+// Only positive results are cached, per `dir|cwd`.
+const workflowCwdOk = new Set();
+async function workflowCwdAllowed(dir, cwd) {
+  if (typeof cwd !== 'string' || !cwd) return false;
+  if (isKnownDir(cwd)) return true;
+  if (typeof dir !== 'string' || !dir || !isKnownDir(dir)) return false;
+  const key = `${dir}|${cwd}`;
+  if (workflowCwdOk.has(key)) return true;
+  if (!(await worktreeCheck.isRegisteredWorktreeOf(dir, cwd))) return false;
+  workflowCwdOk.add(key);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // IPC
 // ---------------------------------------------------------------------------
 
@@ -731,7 +759,27 @@ function createWorkspace({ parent, name, useParent } = {}) {
 }
 
 function registerIpc() {
-  ipcMain.on('watch:set', (_e, dirs) => watchGitDirs(dirs));
+  ipcMain.on('watch:set', (_e, dirs) => {
+    watchGitDirs(dirs);
+    featureWatcher.set(dirs);
+  });
+
+  // Workflow phase at a glance. Each takes { dir, cwd, ... }; a refused request
+  // (unknown cwd, invalid slug or since) resolves to null.
+  ipcMain.handle('workflow:features', async (_e, a) => {
+    const { dir, cwd } = a || {};
+    return (await workflowCwdAllowed(dir, cwd)) ? workflowPhase.listFeatures(cwd) : null;
+  });
+  ipcMain.handle('workflow:phase', async (_e, a) => {
+    const { dir, cwd, slug } = a || {};
+    if (!workflowPhase.isValidSlug(slug)) return null;
+    return (await workflowCwdAllowed(dir, cwd)) ? workflowPhase.featureState(cwd, slug) : null;
+  });
+  ipcMain.handle('workflow:pin', async (_e, a) => {
+    const { dir, cwd, since } = a || {};
+    if (typeof since !== 'number' || !Number.isFinite(since)) return null;
+    return (await workflowCwdAllowed(dir, cwd)) ? workflowPhase.firstFeatureSince(cwd, since) : null;
+  });
 
   // Renderer-forwarded log lines land in the same file as main-process logs.
   const rendererLog = log.make('renderer');
@@ -810,8 +858,12 @@ function registerIpc() {
       const resolved = path.resolve(dir);
       if (resolved === path.parse(resolved).root || normPath(resolved) === normPath(os.homedir())) {
         error = `Refusing to delete ${resolved}.`;
-      } else if (!(await rmDirRetry(resolved))) {
-        error = `Could not fully delete ${resolved} — a file may still be in use.`;
+      } else {
+        // A live recursive watch on <dir>/.workflow blocks deleting the folder on Windows.
+        featureWatcher.close(resolved);
+        if (!(await rmDirRetry(resolved))) {
+          error = `Could not fully delete ${resolved} — a file may still be in use.`;
+        }
       }
     }
     const list = all.filter((w) => w.dir !== dir);
@@ -926,6 +978,8 @@ function registerIpc() {
     if (!isKnownDir(wtPath) && !(await worktreeCheck.isRegisteredWorktreeOf(dir, wtPath))) {
       return { error: 'Unknown directory.' };
     }
+    // A live recursive watch on <wt>/.workflow blocks removing the folder on Windows.
+    featureWatcher.close(wtPath);
     const args = ['worktree', 'remove'];
     if (force) args.push('--force');
     args.push('--', wtPath);
@@ -1875,6 +1929,7 @@ if (!gotSingleInstanceLock) {
 
 app.on('window-all-closed', () => {
   stopRemote();
+  featureWatcher.dispose();
   for (const term of agents.values()) term.kill();
   if (process.platform !== 'darwin') app.quit();
 });

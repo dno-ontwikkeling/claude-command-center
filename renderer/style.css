@@ -407,6 +407,45 @@ button svg,
 .agent-sub {
   font-size: var(--t-sm);
   color: var(--board-muted);
+  display: flex;
+  min-width: 0;
+}
+
+/* label · slug progress: the label and the slug ellipsize (they share the
+   squeeze by length), the progress after them stays whole */
+.agent-label,
+.agent-slug {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* never narrower than its separator and an ellipsis */
+.agent-slug {
+  min-width: 3em;
+}
+
+.agent-progress {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.agent-slug:empty,
+.agent-progress:empty {
+  display: none;
+}
+
+/* '·' before whichever follows the label; a plain gap between slug and progress */
+.agent-slug::before,
+.agent-progress::before {
+  content: '\00b7';
+  margin: 0 5px;
+}
+
+.agent-slug:not(:empty) + .agent-progress::before {
+  content: '';
+  margin: 0 0 0 0.35em;
 }
 
 .agent.dormant .agent-title {
@@ -1082,6 +1121,38 @@ body.resizing #terminals {
   font-size: var(--t-lg);
   font-variant-numeric: tabular-nums;
   color: var(--fg);
+}
+
+/* a value that opens something: reads as the value text, underlines on hover */
+.ps-link {
+  display: flex;
+  min-width: 0;
+  max-width: 28ch;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ps-link:hover {
+  text-decoration: underline;
+}
+
+/* slug · phase n/m: only the slug ellipsizes */
+.ps-feature-slug {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ps-feature-progress {
+  flex-shrink: 0;
+}
+
+.ps-feature-progress::before {
+  content: '\00b7';
+  margin: 0 0.35em;
 }
 
 #sb-changes .add {
@@ -2672,4 +2743,65 @@ body.resizing #terminals {
 
 .docs-empty p {
   margin: 0 0 12px;
+}
+
+/* Track feature chooser: a listbox in a dialog, rows ruled like the worktree list */
+.track-modal {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  max-height: min(70vh, 560px);
+}
+
+.track-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.track-list:focus {
+  outline: none;
+}
+
+.track-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.track-opt:hover,
+.track-opt[aria-selected='true'] {
+  background: var(--elevated);
+}
+
+.track-list:focus .track-opt[aria-selected='true'] {
+  outline: 2px solid var(--select);
+  outline-offset: -2px;
+}
+
+.track-check {
+  flex: none;
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+.track-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track-phase {
+  flex: none;
+  font-size: var(--t-sm);
+  color: var(--muted);
 }
