@@ -94,7 +94,16 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
     '<button class="btn-primary">Take over</button></div>';
   remoteOverlay.querySelector('button').addEventListener('click', () => takeOver(id));
 
-  const term = new Terminal(termOpts());
+  const term = new Terminal({
+    ...termOpts(),
+    // OSC 8 hyperlinks (what Claude Code prints). Replaces xterm's confirm()
+    // dialog; the link text can differ from the target, so hovering shows it.
+    linkHandler: {
+      activate: (_e, uri) => window.api.openExternal(uri),
+      hover: (_e, uri) => { el.title = uri; },
+      leave: () => el.removeAttribute('title'),
+    },
+  });
   const fit = new FitAddon.FitAddon();
   const search = new SearchAddon.SearchAddon();
   term.loadAddon(fit);

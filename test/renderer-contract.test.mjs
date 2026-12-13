@@ -38,3 +38,12 @@ test('the #track-overlay chooser exists with listbox semantics', () => {
   assert.match(html, /id="track-overlay"/);
   assert.match(html, /id="track-list"[^>]*role="listbox"/);
 });
+
+// Without a linkHandler, xterm answers a click on an OSC 8 hyperlink (how Claude
+// Code prints links) with a confirm() dialog whose OK is blocked by our
+// window-open handler, so the link never opens.
+test('terminal OSC 8 links open externally and show their target on hover', () => {
+  const agents = read('renderer/agents.js');
+  assert.match(agents, /linkHandler:[\s\S]*?activate:[^\n]*window\.api\.openExternal\(uri\)/);
+  assert.match(agents, /linkHandler:[\s\S]*?hover:[^\n]*el\.title = uri/);
+});
