@@ -192,7 +192,7 @@ A matte slate and porcelain palette with two reserved signal hues and a small se
 
 ### Tertiary
 - **Fault Coral** (#ef6f5e dark, #b93a2b light): danger buttons, destructive menu items and error text in dialogs.
-- **Finished Lavender** (#b59cf5): the finished (unseen) state word and square.
+- **Finished Lavender** (#b59cf5): the finished (unseen) state word and square, and the in review state word, square and Set status option. In review shares the hue on purpose; the state word tells the two apart.
 - **Hold Orange** (#f0883e): the rate-limited state word and square.
 - **Fault Red** (#f25555): the error state word and square. Red, not orange, so a crashed agent never reads as one waiting out a rate limit.
 - **Ledger Green** (#7fd49b dark, #1d7a45 light) and **Ledger Red** (#ef7f6e dark, #b93a2b light): added and removed counts in the pass strip, diff lines and worktree badges. These are git colours, not state colours.
@@ -236,7 +236,7 @@ A matte slate and porcelain palette with two reserved signal hues and a small se
 - **Body** (Segoe UI 400, 13px): menus, dialog text. The branch line under a row title is 12px in Board Mist. The confirm message uses line-height 1.5.
 - **Body Small** (Segoe UI 400, 12px): buttons in the pass strip, hints, the needs-band meta line, footer buttons. Segmented options and settings tabs use Bahnschrift at this size with 0.04 to 0.06em tracking.
 - **Label** (Bahnschrift 400, 11px, 0.16 to 0.18em, uppercase): section labels (PROJECTS, WORKSPACES), pass-strip keys (PROJECT, AGENT, AHEAD / BEHIND, CHANGES), and the band heading at 600 weight.
-- **State Word** (Bahnschrift 400, 11px, 0.08em, uppercase): WORKING, IDLE, NEEDS YOU, FINISHED, ERROR, RATE LIMITED, ENDED, SLEEPING at the end of a board row.
+- **State Word** (Bahnschrift 400, 11px, 0.08em, uppercase): WORKING, IDLE, NEEDS YOU, FINISHED, IN REVIEW, ERROR, RATE LIMITED, ENDED, SLEEPING at the end of a board row.
 - **Mono** (Cascadia Mono 400, 12px): terminal default (user-adjustable), diff lines at line-height 1.5, file paths.
 
 ### Named Rules
@@ -262,7 +262,7 @@ The dashboard replaces the terminal on the stage while it is open, and fills the
 The system is flat. Depth is tonal: on the board, field, then hover, then raised; on the stage, background, then panel, then elevated. Overlays (menus, dialogs, terminal search) are lifted by a 1px strong border and, for dialogs, a scrim at 62% opacity, never by a drop shadow.
 
 ### Shadow Vocabulary
-- **Hollow square** (`box-shadow: inset 0 0 0 1px var(--st-dormant)`): draws the dormant and dead signal squares as outlines. This is a stroke, not elevation.
+- **Hollow square** (`box-shadow: inset 0 0 0 1px var(--st-dormant)`): draws the dormant and dead signal squares as outlines; a sleeping agent that is in review gets the same outline in Finished Lavender. This is a stroke, not elevation.
 - **Tab underline** (`box-shadow: inset 0 -2px 0 var(--select)`): the active diff tab's cyan rule.
 
 ### Named Rules
@@ -316,7 +316,7 @@ A column on the right of the stage, opened by the Docs button in the stage bar a
 The only yellow in the app. A Signal Yellow block, 4px corners, under the filter. The heading "NEEDS YOU" is Label Bahnschrift at 600 in Burnt Umber Ink. Each waiting agent is a full-width button: the agent label in Headline Bahnschrift, then "project · what it asks" in 12px Segoe UI. Agents stack oldest first, split by a 15% ink hairline, up to three, then "+n". An agent needing input keeps its list row, with its yellow signal square, while it also waits in the band, so the project and workspace lists always show every agent. Answering the prompt in the terminal (Enter, Esc, a menu digit or y/n) takes it out of the band at once.
 
 ### Signal square and flap (signature)
-Nine states map to seven fills: busy in Transit Blue; idle and done in Quiet Slate; dormant and dead as Quiet Slate outlines; needs in Signal Yellow; unseen in Finished Lavender; error in Fault Red; rate limited in Hold Orange. The state word takes the same colour, except the calm words (idle, ended, sleeping), which use Board Mist. When a row lands in a loud state, the square and the state word run the flap: `scaleY(0.15)` and 40% opacity to rest over 90ms in `steps(2, end)`, once. It is turned off under reduced motion. Busy and idle changes never flap.
+Ten states map to seven fills: busy in Transit Blue; idle and done in Quiet Slate; dormant and dead as Quiet Slate outlines; needs in Signal Yellow; unseen and in review in Finished Lavender; error in Fault Red; rate limited in Hold Orange. The state word takes the same colour, except the calm words (idle, ended, sleeping), which use Board Mist. In review is the one manual state: set from the row's Set status menu for work waiting on a third-party review, it stays through sleep and restart (a sleeping one shows IN REVIEW with a lavender outline) until the agent works again or another status is picked. It never flaps and is not counted below the fold. When a row lands in a loud state, the square and the state word run the flap: `scaleY(0.15)` and 40% opacity to rest over 90ms in `steps(2, end)`, once. It is turned off under reduced motion. Busy and idle changes never flap.
 
 ### Pass strip
 A 52px panel bar with a hairline bottom edge. Each segment stacks a Label key over a Figure value, padded 18px, divided by hairlines. Changes show "+n" in Ledger Green and "−n" in Ledger Red.

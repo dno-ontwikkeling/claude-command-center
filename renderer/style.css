@@ -512,6 +512,12 @@ button svg,
   content: 'sleeping';
 }
 
+/* manual "In review" (agent-review.mjs); after sleeping so it wins on a sleeping row */
+.agent:has(.dot.in-review) .agent-state::after {
+  content: 'in review';
+  color: var(--st-unseen);
+}
+
 .agent.dragging,
 .dash-row.dragging {
   opacity: 0.4;
@@ -559,6 +565,16 @@ button svg,
 .dot.dormant {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--st-dormant);
+}
+
+.dot.in-review {
+  background: var(--st-unseen);
+}
+
+/* sleeping and in review: a lavender outline, like every sleeping square */
+.dot.dormant.in-review {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--st-unseen);
 }
 
 /* names loud rows scrolled out of view; sits on the list's bottom edge */
@@ -821,6 +837,9 @@ body.resizing #terminals {
 }
 .menu svg.st-dot.st-done {
   color: var(--st-done);
+}
+.menu svg.st-dot.st-review {
+  color: var(--st-unseen);
 }
 
 .menu button:hover {

@@ -21,6 +21,10 @@ with a status dot that reflects what the agent is doing right now.
   - `needs-input` — blocked on a permission / prompt (the one to watch)
   - `idle` — turn finished, waiting for you
   - `dead` — session ended
+  - `in-review` — set by hand from the agent's **⋮ → Set status → In review**
+    when its work waits on a third-party review (desktop only). It stays
+    through Sleep, Resume and restarts, and clears when you send the agent a
+    prompt, it starts a tool call, or you pick another status.
 - **Docs panel** — a **Docs** button in the stage bar opens a panel beside the
   terminal with the active agent's docs (`.md` and `.html`). Pick one from the
   dropdown (type to filter; the filter also matches a feature's slug); edits

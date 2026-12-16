@@ -12,6 +12,7 @@ import { activate, renameAgent, sleepAgent, forgetAgent, resume, reorderAgent, f
 import { newAgent } from './worktree.js';
 import { startSession, chooseFeature } from './start-session.js';
 import { setDashboard } from './view.js';
+import { REVIEW, dormantDotClass } from './agent-review.mjs';
 
 // ---------------------------------------------------------------------------
 // The board: agents only. Every live and sleeping agent is one row (project
@@ -67,7 +68,7 @@ async function trackFlow(id) {
   notifyAgentsChanged();
 }
 
-// A filled dot coloured per status (`st-idle`/`st-busy`/`st-needs`/`st-done`),
+// A filled dot coloured per status (`st-idle`/`st-busy`/`st-needs`/`st-done`/`st-review`),
 // mirroring the row's own status dot so the "Set status" menu shows the exact
 // indicator each choice applies. Colour comes from CSS (theme-aware) via the
 // class, painted through fill="currentColor".
@@ -221,6 +222,7 @@ function buildAgentRow(id, a) {
           { label: 'Busy', icon: statusDot('st-busy'), action: () => forceStatus(id, 'busy') },
           { label: 'Needs input', icon: statusDot('st-needs'), action: () => forceStatus(id, 'needs-input') },
           { label: 'Done', icon: statusDot('st-done'), action: () => forceStatus(id, 'done') },
+          { label: 'In review', icon: statusDot('st-review'), action: () => forceStatus(id, REVIEW) },
         ],
       },
       { label: 'Forget', icon: ICONS.xCircle, danger: true, action: () => forgetFlow(id) },
@@ -231,7 +233,7 @@ function buildAgentRow(id, a) {
 }
 
 function buildDormantRow(id, d) {
-  const { row, kebab } = rowShell(id, d, 'dormant');
+  const { row, kebab } = rowShell(id, d, dormantDotClass(d));
   row.classList.add('dormant');
   row.title = 'Resume this session';
   kebab.title = 'Session options';

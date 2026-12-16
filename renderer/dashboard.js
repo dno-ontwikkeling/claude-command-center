@@ -9,6 +9,7 @@ import { startSession } from './start-session.js';
 import { newAgent } from './worktree.js';
 import { renderSidebar, rowLabel } from './sidebar.js';
 import { isDashboardVisible, setDashboard, onDashboardShown } from './view.js';
+import { dormantDotClass } from './agent-review.mjs';
 
 // ---------------------------------------------------------------------------
 // Dashboard: the stage page for managing projects (git repos, agents open as
@@ -70,7 +71,7 @@ function agentSquares(dir) {
     b.className = 'dash-sq';
     b.title = st === 'dormant' ? `Resume ${rowLabel(x)}` : `Open ${rowLabel(x)}`;
     const dot = document.createElement('span');
-    dot.className = `dot ${st}`;
+    dot.className = `dot ${st === 'dormant' ? dormantDotClass(x) : st}`;
     b.append(dot);
     b.addEventListener('click', () => (st === 'dormant' ? resume(id) : activate(id)));
     wrap.append(b);

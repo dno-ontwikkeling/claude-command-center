@@ -13,6 +13,7 @@ import { agents, state, displayLabel, persistAgents, notifyStatusChanged } from 
 import { settings } from './settings.js';
 import { beep } from './sound.js';
 import { classifyOutput, isAnswerKey } from './tui-signals.mjs';
+import { REVIEW, holdsReview, clearsReview, reviewHookAction } from './agent-review.mjs';
 
 // After you answer a prompt the TUI redraws, and the old question text can show
 // up in that redraw. Output sniffing ignores a needs-input match for this long.
@@ -21,6 +22,9 @@ const ANSWER_GRACE_MS = 1500;
 export function setStatus(id, status) {
   const a = agents.get(id);
   if (!a) return;
+  // In review is sticky: automatic states are held off until real work or a
+  // manual pick clears the flag (agent-review.mjs). Exit and error still show.
+  if (a.inReview && status !== REVIEW && holdsReview(status)) return;
   const changed = a.status !== status;
   a.status = status;
   // The needs-you band orders waiting agents oldest first.
@@ -51,9 +55,16 @@ function flap(row) {
 // that pin auto-states (awaitingInput/rateResetAt) and the idle timer, then
 // sets the dot. Not a permanent lock — real terminal activity or the next hook
 // resumes automatic control, which is what you want after nudging a stuck dot.
+// The exception is In review: a saved, sticky flag that only real work or
+// another manual pick clears (renderer/agent-review.mjs).
 export function forceStatus(id, status) {
   const a = agents.get(id);
   if (!a) return;
+  const review = status === REVIEW;
+  if (!!a.inReview !== review) {
+    a.inReview = review;
+    persistAgents();
+  }
   a.awaitingInput = status === 'needs-input';
   a.rateResetAt = null;
   clearTimeout(a.idleTimer);
@@ -104,12 +115,20 @@ export function detectPrompts(id, data) {
   // to busy. markActivity arms the idle timer; awaitingInput must clear or it'd
   // re-pin on the next redraw. Working always wins (checked first in classify).
   if (kind === 'working') {
+    if (a.inReview && clearsReview({ kind })) {
+      a.inReview = false;
+      persistAgents();
+    }
     a.awaitingInput = false;
     a.rateResetAt = null;
     if (a.status !== 'busy') setStatus(id, 'busy');
     markActivity(id);
     return;
   }
+
+  // In review holds against everything else output sniffing finds; a repaint
+  // of an old prompt must not pin awaitingInput either.
+  if (a.inReview) return;
 
   // Rate limit: no hook exists for this. Pin the status (markActivity skips it)
   // until a UserPromptSubmit shows the user has resumed. Only a working agent
@@ -158,7 +177,15 @@ export function handleAgentEvent({ agentId, status, sessionId, event, message })
   if (!a) return;
   if (sessionId && a.sessionId !== sessionId) a.sessionId = sessionId;
   if (event === 'UserPromptSubmit' && !a.used) a.used = true;
-  if (sessionId || event === 'UserPromptSubmit') persistAgents();
+  // In review (agent-review.mjs): a submitted prompt or a tool call lifts it
+  // (SessionStart does not: it fires on every resume); an exit shows; a session
+  // back after an exit (/clear) shows In review again; anything else is held
+  // (no state change, no sound, no pinned flags).
+  const review = a.inReview ? reviewHookAction({ event, status, current: a.status }) : null;
+  if (review === 'clear') a.inReview = false;
+  if (sessionId || event === 'UserPromptSubmit' || review === 'clear') persistAgents();
+  if (review === 'restore') setStatus(agentId, REVIEW);
+  if (review === 'hold' || review === 'restore') return;
 
   if (status === 'busy') {
     // Any busy hook (SessionStart / UserPromptSubmit / PreToolUse) means the

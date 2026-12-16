@@ -119,6 +119,9 @@ export function record(id, a) {
     order: a.order ?? 0,
     lastActive: a.lastActive || Date.now(),
     feature: normalizeFeature(a.feature, Date.now()),
+    // Manual "In review" mark (renderer/agent-review.mjs). Written only when
+    // set, so records without it stay as they were and load as not in review.
+    ...(a.inReview ? { inReview: true } : {}),
   };
 }
 

@@ -11,6 +11,7 @@ import { updateStageBar, openSearch } from './stage.js';
 import { setStatus, forceStatus, markActivity, detectPrompts, handleAgentEvent, noteUserInput } from './agent-status.mjs';
 import { setDashboard, syncView } from './view.js';
 import { normalizeFeature } from './agent-phase.mjs';
+import { restoredStatus } from './agent-review.mjs';
 
 export { forceStatus };
 
@@ -234,7 +235,9 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
     refit,
     remoteOverlay,
     order: restore?.order ?? Date.now(),
-    status: 'busy',
+    // A resumed agent keeps its manual In review mark (agent-review.mjs).
+    inReview: !!restore?.inReview,
+    status: restoredStatus(restore),
     dotEl: null,
   });
 
@@ -272,6 +275,7 @@ export function resume(id, opts = {}) {
       label: d.label,
       customLabel: d.customLabel,
       order: d.order,
+      inReview: d.inReview, // manual In review mark (agent-review.mjs) survives resume
       // Resuming a New record starts its search now, so a feature created
       // while it slept is not pinned by mistake.
       feature: d.feature?.mode === 'new' ? { mode: 'new', since: Date.now() } : d.feature,
