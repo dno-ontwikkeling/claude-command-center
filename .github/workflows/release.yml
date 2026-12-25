@@ -143,6 +143,12 @@ jobs:
     needs: [tag, draft]
     if: ${{ needs.tag.outputs.new_tag != '' }}
     runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write # Azure sign-in with OpenID Connect (only used when signing is configured)
+    env:
+      # Signing runs only when the repository variable AZURE_SIGNING_ACCOUNT is set (see docs/RELEASING.md).
+      SIGNING: ${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -170,10 +176,44 @@ jobs:
           mkdir -p bundled
           if [ -n "$FCM" ]; then echo "$FCM" | base64 -d > bundled/fcm-key.json; fi
 
-      - name: Build installer
-        # --publish never: electron-builder only packages; the release upload
-        # below goes to the draft the `draft` job created.
+      # --publish never: electron-builder only packages; the release upload
+      # below goes to the draft the `draft` job created.
+      - name: Build installer (unsigned)
+        if: ${{ env.SIGNING != 'true' }}
         run: npm run dist -- --publish never
+
+      - name: Azure login
+        if: ${{ env.SIGNING == 'true' }}
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The GitHub token behind this login expires within minutes and signing
+      # only starts after packaging, so get the signing token now; the Azure
+      # CLI caches it.
+      - name: Fetch the signing token
+        if: ${{ env.SIGNING == 'true' }}
+        shell: bash
+        run: az account get-access-token --resource https://codesigning.azure.net --output none
+
+      # electron-builder signs each file as it builds it, including the NSIS
+      # uninstaller, which cannot be signed after the installer is made.
+      # bash: PowerShell's npm shim can swallow the arguments after `--`.
+      - name: Build signed installer
+        if: ${{ env.SIGNING == 'true' }}
+        shell: bash
+        env:
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: npm run dist -- --publish never --config build/signing.config.js
+
+      - name: Verify signatures
+        if: ${{ env.SIGNING == 'true' }}
+        shell: pwsh
+        run: ./scripts/verify-signatures.ps1
 
       - name: Upload installer to the draft release
         shell: bash

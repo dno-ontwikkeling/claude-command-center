@@ -27,6 +27,18 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+  # The release's signature check is PowerShell and Authenticode: its tests are
+  # skipped on Linux. They need no dependencies.
+  signing:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Signature check tests
+        run: node --test test/verify-signatures.test.js
+
   typecheck:
     runs-on: ubuntu-latest
     steps:

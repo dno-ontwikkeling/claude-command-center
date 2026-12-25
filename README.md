@@ -339,6 +339,11 @@ npm test        # node --test "test/**/*.test.{js,mjs}"  (Node >= 21)
 CI (`.github/workflows/ci.yml`) runs the suite on every push and pull request,
 plus the phone app's tests and a debug APK build.
 
+### Releasing
+
+Releases are built by GitHub Actions; see [`docs/RELEASING.md`](docs/RELEASING.md)
+for how a version is picked and how to turn on Windows code signing.
+
 ### Smoke-running a dev build
 
 The installed app and `npm start` share one profile folder
