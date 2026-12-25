@@ -84,7 +84,7 @@ export function notifyAgentsChanged() {
 
 // Status changes (busy/idle/needs-input/...) are far more frequent than
 // lifecycle changes and only repaint a dot, so they get their own channel
-// rather than triggering a full sidebar re-render. The phone mirror listens.
+// rather than triggering a full sidebar re-render. The agent mirror listens.
 const statusSubs = new Set();
 
 /** Register a listener fired after an agent's status changes. Returns an

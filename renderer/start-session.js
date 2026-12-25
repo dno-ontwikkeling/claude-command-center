@@ -6,8 +6,8 @@ import { trackOptions } from './agent-phase.mjs';
 
 // ---------------------------------------------------------------------------
 // Desktop session start and the "Track feature" chooser. Every desktop spawn
-// site calls startSession(); phone and `/command` spawns (agents.js
-// remoteCommands.spawn) never come through here, because they run under a 5 s
+// site calls startSession(); `/command` spawns (agents.js
+// commands.spawn) never come through here, because they run under a 5 s
 // timeout and cannot wait on a modal (test/renderer-contract.test.mjs).
 // ---------------------------------------------------------------------------
 

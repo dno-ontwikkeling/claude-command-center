@@ -24,8 +24,6 @@
     listWorkspaces: async () => workspaces,
     gitBranch: async (cwd) => (window.__branches || {})[cwd] || null,
     gitDiffStat: async (cwd) => (window.__diffs || {})[cwd] || null,
-    getRemoteConfig: async () => ({ enabled: true, status: 'listening', port: 7443, bindHost: '0.0.0.0', advertisedHost: '', effectiveHost: '100.64.0.7', push: { configured: true, projectId: 'cc-push', phoneRegistered: true }, hosts: [], hostOptions: [{ value: '100.64.0.7', label: 'Tailscale 100.64.0.7' }], clients: [] }),
-    getRemotePairing: async () => null,
     gitDiff: async () => ({ ok: true, base: 'origin/main', diff: DIFF }),
     listWorktrees: async (dir) => [
       { path: dir, branch: 'main', isMain: true, dirty: 3, ahead: 2, behind: 0 },

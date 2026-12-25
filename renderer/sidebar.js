@@ -41,14 +41,14 @@ async function forgetFlow(id) {
     deleteWorktree && a.branch
       ? await confirmDialog('Delete branch', `Also delete the local branch “${a.branch}”?`, { okLabel: 'Delete branch', danger: true })
       : false;
-  let res = await forgetAgent(id, { deleteWorktree, deleteBranch, prompt: true });
+  let res = await forgetAgent(id, { deleteWorktree, deleteBranch });
   if (res.needsForce) {
     const force = await confirmDialog('Force remove worktree', `git refused:\n\n${res.error}\n\nForce remove? This discards uncommitted changes.`, {
       okLabel: 'Force remove',
       danger: true,
     });
     if (!force) return;
-    res = await forgetAgent(id, { deleteWorktree, deleteBranch, force: true, prompt: true });
+    res = await forgetAgent(id, { deleteWorktree, deleteBranch, force: true });
   }
   const notes = [res.error, res.cleanupError, res.branchError].filter(Boolean);
   if (notes.length) await confirmDialog('Forget agent', notes.join('\n\n'), { alert: true });
@@ -257,7 +257,7 @@ function buildDormantRow(id, d) {
 
 // ---------------------------------------------------------------------------
 // Agent filter: all | active (running) | sleeping (tracked, not running).
-// Persisted, same choices as the phone app.
+// Persisted, kept across restarts.
 // ---------------------------------------------------------------------------
 
 const AGENT_FILTER_KEY = 'agentFilter';

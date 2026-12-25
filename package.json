@@ -21,10 +21,7 @@
     "@xterm/addon-search": "^0.15.0",
     "@xterm/addon-web-links": "^0.11.0",
     "@xterm/xterm": "^5.5.0",
-    "marked": "^18.0.14",
-    "qrcode": "^1.5.4",
-    "selfsigned": "^5.5.0",
-    "ws": "^8.22.0"
+    "marked": "^18.0.14"
   },
   "build": {
     "appId": "com.olivier.commandcenter",
@@ -41,15 +38,6 @@
       "hooksmerge.js",
       "editors.js",
       "util.js",
-      "ringbuffer.js",
-      "remoteauth.js",
-      "remoteproto.js",
-      "remotecert.js",
-      "remoteserver.js",
-      "transcript.js",
-      "remotefs.js",
-      "fcm.js",
-      "pushnotify.js",
       "docs.js",
       "ccpaths.js",
       "worktreecheck.js",
@@ -63,15 +51,6 @@
       "hooks/**",
       "skills/**",
       "node_modules/**"
-    ],
-    "extraResources": [
-      {
-        "from": "bundled",
-        "to": "bundled",
-        "filter": [
-          "**/*"
-        ]
-      }
     ],
     "asarUnpack": [
       "hooks/**",

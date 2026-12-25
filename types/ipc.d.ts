@@ -133,15 +133,10 @@ export interface CreateWorktreeOpts {
 /** `worktree:create` — user cancelled the folder picker, or creation succeeded. */
 export type CreateWorktreeResult = { canceled: true } | { error: string } | { path: string; branch: string };
 
-/** `agent:spawn` opts — `resume` reopens a prior Claude session by id. `cols`/`rows`
- * set the initial pty size (a phone spawn passes the phone's size; default 80x30). */
+/** `agent:spawn` opts — `resume` reopens a prior Claude session by id. */
 export interface SpawnOpts {
   bypass?: boolean;
   resume?: string | null;
-  cols?: number;
-  rows?: number;
-  /** which device the pty size belongs to (default: 'remote' when sized) */
-  owner?: 'desktop' | 'remote';
   /** first prompt for a new session (max 8,000 characters, no NUL); ignored with `resume`. */
   prompt?: string;
 }
@@ -152,8 +147,8 @@ export type CommandFeature = { slug: string } | { new: true };
 /** The feature an agent tracks (live agent and dormant record). */
 export type AgentFeature = { mode: 'slug'; slug: string } | { mode: 'new'; since: number } | { mode: 'none' };
 
-/** One agent as mirrored to the phone (renderer -> main -> phone). */
-export interface RemoteAgent {
+/** One agent as mirrored to main (for `/command`). */
+export interface AgentSummary {
   id: string;
   label: string;
   dir: string;
@@ -163,35 +158,22 @@ export interface RemoteAgent {
   isMain: boolean;
   status: string;
   dormant: boolean;
-  /** the phone has control of this agent */
-  remote: boolean;
 }
 
-/** `remote:agents` — renderer snapshot; `seq` increments per push within a renderer lifetime. */
-export interface RemoteAgentsSnapshot {
-  seq: number;
-  list: RemoteAgent[];
-}
-
-/** `remote:command` — main asks the renderer to run a phone-initiated action. */
-export type RemoteCommand =
+/** `command:run` — main asks the renderer to run a `/command` action. */
+export type AgentCommand =
   | {
       reqId: number;
       op: 'spawn';
-      /** phone: cols/rows. `/command` (ccommand.js): prompt and kind instead. */
       args: {
         dir: string;
         cwd: string;
-        cols?: number;
-        rows?: number;
         prompt?: string;
         kind?: 'project' | 'workspace';
-        /** `/command` only: the feature the session tracks (absent → none). */
+        /** the feature the session tracks (absent → none). */
         feature?: CommandFeature;
       };
     }
-  | { reqId: number; op: 'resume'; args: { id: string; cols?: number; rows?: number } }
-  | { reqId: number; op: 'kill'; args: { id: string } }
   | {
       reqId: number;
       op: 'forgetIds';
@@ -199,44 +181,12 @@ export type RemoteCommand =
       args: { ids: string[]; cwd: string; dir: string; removeWorktree: boolean; force: boolean };
     };
 
-/** `remote:command-result` — the renderer's answer; spawn/resume return the agent `{ id }`. */
-export interface RemoteCommandResult {
+/** `command:result` — the renderer's answer; spawn returns the agent `{ id }`. */
+export interface AgentCommandResult {
   reqId: number;
   ok: boolean;
   result?: { id: string } | null;
   error?: string;
-}
-
-/** `remote:getConfig` and friends — settings plus live server state. `error` is a
- * listen failure, or a rejected setConfig patch. */
-export interface RemoteConfig {
-  enabled: boolean;
-  port: number;
-  bindHost: string;
-  /** user override for the host in the pairing URL ('' = auto). */
-  advertisedHost: string;
-  /** the host the pairing URL will actually use. */
-  effectiveHost: string;
-  hostOptions: { address: string; iface: string; tailscale: boolean }[];
-  status: 'off' | 'starting' | 'listening' | 'error';
-  error: string | null;
-  fingerprint: string | null;
-  clients: { ip: string; since: number }[];
-  /** Background alerts to the phone through Firebase Cloud Messaging. */
-  push: {
-    /** the sender key is built in (release builds). */
-    configured: boolean;
-    projectId: string | null;
-    phoneRegistered: boolean;
-    error: string | null;
-  };
-}
-
-export interface RemoteConfigPatch {
-  enabled?: boolean;
-  port?: number;
-  bindHost?: string;
-  advertisedHost?: string;
 }
 
 /** `paths:getConfig` / `paths:setConfig` — the default roots ('' = unset).
@@ -297,7 +247,7 @@ export interface Api {
   /** Native folder picker starting at `cwd`; `rel` is relative to it ('.' for cwd itself). */
   pickDocFolder(cwd: string): Promise<{ rel?: string; canceled?: boolean; error?: string }>;
   gitBranch(cwd: string): Promise<string | null>;
-  gitDeleteBranch(dir: string, branch: string, opts?: { noPrompt?: boolean }): Promise<DeleteBranchResult>;
+  gitDeleteBranch(dir: string, branch: string): Promise<DeleteBranchResult>;
   openExternal(url: string): Promise<void>;
   openInVS(cwd: string): Promise<OpResult>;
   openInVSCode(cwd: string): Promise<OpResult>;
@@ -328,7 +278,6 @@ export interface Api {
 
   // agents
   spawn(id: string, cwd: string, opts: SpawnOpts): Promise<void>;
-  restart(id: string, cwd: string, opts: SpawnOpts): Promise<boolean>;
   sendInput(id: string, data: string): void;
   resize(id: string, cols: number, rows: number): void;
   kill(id: string): void;
@@ -340,8 +289,6 @@ export interface Api {
   onEvent(
     cb: (p: { agentId: string; status?: string; sessionId?: string; event?: string; message?: string }) => void
   ): void;
-  /** pty size ownership flipped (the phone resized it, or the desktop took it back). */
-  onSizeOwner(cb: (p: { id: string; owner: 'desktop' | 'remote' }) => void): void;
   onProjectsChanged(cb: () => void): void;
 
   // default worktree/workspace roots (Settings → General)
@@ -349,19 +296,10 @@ export interface Api {
   setPathsConfig(patch: PathsConfigPatch): Promise<PathsConfig>;
   pickPathRoot(key: PathRootKey): Promise<PickRootResult>;
 
-  // remote access (phone app)
-  getRemoteConfig(): Promise<RemoteConfig>;
-  setRemoteConfig(patch: RemoteConfigPatch): Promise<RemoteConfig>;
-  /** Rotate token + certificate; every paired phone must re-pair. */
-  regenerateRemote(): Promise<RemoteConfig>;
-  disconnectRemoteClients(): Promise<RemoteConfig>;
-  /** Push a test alert to the phone. */
-  testRemotePush(): Promise<{ result: 'ok' | 'skipped' | 'error'; config: RemoteConfig }>;
-  /** The string the pairing QR encodes, while the server is listening. */
-  getRemotePairing(): Promise<{ code?: string; qr?: string; url?: string; error?: string }>;
-  pushRemoteAgents(snapshot: RemoteAgentsSnapshot): void;
-  onRemoteCommand(cb: (cmd: RemoteCommand) => void): void;
-  sendRemoteCommandResult(result: RemoteCommandResult): void;
+  // agent mirror + `/command`
+  syncAgents(list: AgentSummary[]): void;
+  onCommand(cb: (cmd: AgentCommand) => void): void;
+  sendCommandResult(result: AgentCommandResult): void;
 }
 
 declare global {

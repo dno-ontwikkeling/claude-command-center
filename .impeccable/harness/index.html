@@ -12,14 +12,14 @@
       <header class="bar">
         <span class="title">Command Center</span>
         <div class="actions">
-          <button id="filter-toggle" class="icon-btn" title="Filter projects" aria-expanded="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
-          <button id="collapse-all" class="icon-btn" title="Collapse all"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 11 5-5 5 5"/><path d="m7 18 5-5 5 5"/></svg></button>
+          <button id="filter-toggle" class="icon-btn" title="Filter agents" aria-expanded="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
           <button id="theme-toggle" class="icon-btn" title="Toggle theme"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18Z" fill="currentColor"/></svg></button>
+          <button id="dashboard-btn" class="icon-btn" title="Dashboard: manage projects and workspaces" aria-pressed="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg></button>
         </div>
       </header>
       <div class="sidebar-search" hidden>
         <svg class="search-ico" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="sidebar-filter" type="text" placeholder="Filter projects" spellcheck="false" />
+        <input id="sidebar-filter" type="text" placeholder="Filter agents" spellcheck="false" />
       </div>
       <div id="agent-filter" class="agent-filter" role="tablist" aria-label="Show agents">
         <button data-filter="all" role="tab">All</button>
@@ -30,12 +30,12 @@
       <div id="lists">
         <div class="section-head">
           <span class="section-title">Projects</span>
-          <button id="add-project" class="icon-btn" title="Add project"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="new-project-agent" class="icon-btn" title="New agent in a project"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
         <ul id="project-list"></ul>
         <div class="section-head">
           <span class="section-title">Workspaces</span>
-          <button id="add-workspace" class="icon-btn" title="New workspace"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button id="new-ws-agent" class="icon-btn" title="New agent in a workspace"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
         <ul id="workspace-list"></ul>
       </div>
@@ -48,12 +48,33 @@
     <div id="sidebar-resizer" title="Drag to resize"></div>
 
     <main id="stage">
-      <div id="empty" class="empty">Select a project to launch a worktree.</div>
+      <section id="dashboard" class="dashboard" aria-label="Dashboard" hidden>
+        <div class="dash-bar">
+          <div id="dash-summary" class="dash-summary"></div>
+          <div class="sb-actions">
+            <button id="dash-add-project" class="sb-btn" title="Add a git repository"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sb-label">Add project</span></button>
+            <button id="dash-add-workspace" class="sb-btn" title="Add a plain folder as a workspace"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="sb-label">New workspace</span></button>
+          </div>
+        </div>
+        <div class="dash-body">
+          <section class="dash-sec">
+            <h2 class="dash-title">Projects</h2>
+            <p class="dash-hint">Git repositories. Each agent opens in its own worktree.</p>
+            <ul id="dash-projects" class="dash-list"></ul>
+          </section>
+          <section class="dash-sec">
+            <h2 class="dash-title">Workspaces</h2>
+            <p class="dash-hint">Plain folders. Agents start in the folder itself.</p>
+            <ul id="dash-workspaces" class="dash-list"></ul>
+          </section>
+        </div>
+      </section>
       <div id="stage-bar" hidden>
         <div class="pass-seg"><span class="ps-k">Project</span><span id="sb-project" class="ps-v"></span></div>
         <div class="pass-seg"><span class="ps-k">Agent</span><span id="sb-branch" class="ps-v sb-branch"></span></div>
         <div id="sb-ab-seg" class="pass-seg" hidden><span class="ps-k">Ahead / Behind</span><span id="sb-ab" class="ps-v"></span></div>
         <div id="sb-changes-seg" class="pass-seg" hidden><span class="ps-k">Changes</span><span id="sb-changes" class="ps-v"></span></div>
+        <div id="sb-feature-seg" class="pass-seg" hidden><span class="ps-k">Feature</span><button id="sb-feature" class="ps-v ps-link" type="button" title="Open the feature's plan in Docs"></button></div>
         <div class="sb-actions">
           <div class="sb-split">
             <button id="sb-vs" class="sb-btn sb-split-main" title="Open worktree in the selected editor">
@@ -81,6 +102,10 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
             <span class="sb-label">Find</span>
           </button>
+          <button id="sb-docs" class="sb-btn" title="Workflow docs">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg>
+            <span class="sb-label">Docs</span>
+          </button>
         </div>
       </div>
       <div id="term-search" hidden>
@@ -92,6 +117,26 @@
         <button id="search-close" class="sb-btn" title="Close (Esc)"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       </div>
       <div id="terminals"></div>
+      <div id="docs-resizer" title="Drag to resize" hidden></div>
+      <section id="docs-panel" class="docs-panel" aria-label="Docs" hidden>
+        <header class="docs-head">
+          <button id="docs-picker" class="docs-picker" type="button" aria-haspopup="listbox" aria-expanded="false" title="Choose a document">
+            <span id="docs-picker-label" class="docs-picker-label"></span>
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <button id="docs-actions" class="icon-btn" type="button" title="Document actions" aria-haspopup="menu"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
+          <button id="docs-close" class="icon-btn" type="button" title="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <div id="docs-popup" class="docs-popup" hidden>
+            <input id="docs-filter" class="docs-filter" type="text" placeholder="Filter documents" autocomplete="off" spellcheck="false" />
+            <ul id="docs-list" class="docs-list" role="listbox" aria-label="Documents"></ul>
+          </div>
+        </header>
+        <div id="docs-empty" class="docs-empty" hidden>
+          <p id="docs-empty-text">No documents in the configured folders.</p>
+          <button id="docs-empty-folders" class="btn-ghost" type="button">Choose folders…</button>
+        </div>
+        <iframe id="docs-frame" class="docs-frame" title="Document" sandbox="allow-popups"></iframe>
+      </section>
     </main>
 
     <div id="settings" class="overlay" hidden>
@@ -105,7 +150,6 @@
           <button class="set-tab is-active" data-tab="general">General</button>
           <button class="set-tab" data-tab="terminal">Terminal</button>
           <button class="set-tab" data-tab="notify">Notifications</button>
-          <button class="set-tab" data-tab="remote">Remote</button>
         </nav>
 
         <section class="set-panel is-active" data-panel="general">
@@ -121,6 +165,34 @@
               <small>Applies to newly launched worktrees.</small>
             </div>
             <label class="switch"><input id="set-bypass" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="set-path">
+            <div class="set-row">
+              <div class="set-txt">
+                <span>Worktrees folder</span>
+                <small>New worktrees go in folder\repo\feature.</small>
+              </div>
+              <div class="set-path-actions">
+                <button id="set-wt-root-pick" class="btn-ghost">Choose…</button>
+                <button id="set-wt-root-clear" class="btn-ghost">Clear</button>
+              </div>
+            </div>
+            <span id="set-wt-root" class="set-path-val"></span>
+            <p id="set-wt-root-err" class="set-path-err" role="alert" hidden></p>
+          </div>
+          <div class="set-path">
+            <div class="set-row">
+              <div class="set-txt">
+                <span>Workspaces folder</span>
+                <small>New workspaces go in folder\name.</small>
+              </div>
+              <div class="set-path-actions">
+                <button id="set-ws-root-pick" class="btn-ghost">Choose…</button>
+                <button id="set-ws-root-clear" class="btn-ghost">Clear</button>
+              </div>
+            </div>
+            <span id="set-ws-root" class="set-path-val"></span>
+            <p id="set-ws-root-err" class="set-path-err" role="alert" hidden></p>
           </div>
         </section>
 
@@ -185,53 +257,6 @@
           <p class="hint">Alerts when a worktree needs input or finishes while unfocused.</p>
         </section>
 
-        <section class="set-panel" data-panel="remote">
-          <div class="set-row">
-            <div class="set-txt">
-              <span>Remote access</span>
-              <small>Lets the paired phone app control your agents.</small>
-            </div>
-            <label class="switch"><input id="set-remote-enabled" type="checkbox" /><span class="slider"></span></label>
-          </div>
-          <p id="set-remote-status" class="remote-status"></p>
-          <p id="set-remote-bypass" class="remote-warn" hidden>
-            Bypass permissions is on: agents started from the phone skip permission prompts too.
-          </p>
-          <label>Port
-            <input id="set-remote-port" type="number" min="1024" max="65535" step="1" />
-          </label>
-          <label>Listen on
-            <input id="set-remote-bind" type="text" spellcheck="false" placeholder="0.0.0.0" />
-          </label>
-          <label>Phone connects to
-            <input id="set-remote-host" type="text" spellcheck="false" list="set-remote-hosts" />
-            <datalist id="set-remote-hosts"></datalist>
-          </label>
-          <p class="hint">Leave empty for auto (Tailscale address first). Use your DDNS name for port forwarding.</p>
-          <div class="remote-actions">
-            <button id="set-remote-pair" class="btn-ghost">Show pairing QR</button>
-            <button id="set-remote-kick" class="btn-ghost">Disconnect all</button>
-            <button id="set-remote-regen" class="btn-ghost danger">Regenerate</button>
-          </div>
-          <div id="set-remote-qr" class="remote-qr" hidden>
-            <img id="set-remote-qr-img" alt="Pairing QR code" />
-            <small id="set-remote-qr-url"></small>
-            <button id="set-remote-copy" class="btn-ghost">Copy linking code</button>
-            <small class="remote-warn">Anyone with this QR or linking code can control your agents. Regenerate if it leaks.</small>
-          </div>
-          <div class="set-txt">
-            <span>Background alerts</span>
-            <small>The phone gets "needs input" and "finished" alerts through Firebase Cloud Messaging, with no always-on connection.</small>
-            <p id="set-push-status" class="remote-status"></p>
-          </div>
-          <div class="remote-actions">
-            <button id="set-push-test" class="btn-ghost">Send test</button>
-          </div>
-          <div class="set-txt">
-            <span>Connected devices</span>
-            <ul id="set-remote-clients" class="remote-clients"></ul>
-          </div>
-        </section>
       </div>
     </div>
 
@@ -352,6 +377,40 @@
         <p class="hint">Click a prompt to edit · drag to reorder · use {branch} / {cwd} as placeholders.</p>
         <ul id="pm-list" class="pm-list"></ul>
         <button id="pm-add" class="btn-primary"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add prompt</span></button>
+      </div>
+    </div>
+
+    <div id="docs-folders" class="overlay" hidden>
+      <div class="modal modal-wide" role="dialog" aria-labelledby="df-title">
+        <header>
+          <span id="df-title">Docs settings</span>
+          <button id="df-close" class="icon-btn" title="Close"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        </header>
+        <p class="hint">Folders the Docs panel lists for this project and all its worktrees. Each folder's archive/ is listed too. Remove them all to go back to workflow features.</p>
+        <ul id="df-list" class="pm-list"></ul>
+        <fieldset id="df-exts" class="df-exts">
+          <legend>File types</legend>
+          <label><input type="checkbox" value=".md" />.md</label>
+          <label><input type="checkbox" value=".html" />.html</label>
+          <label><input type="checkbox" value=".txt" />.txt</label>
+        </fieldset>
+        <p id="df-error" class="df-error" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button id="df-add" class="btn-ghost"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Add folder</span></button>
+          <span class="df-spacer"></span>
+          <button id="df-cancel" class="btn-ghost">Cancel</button>
+          <button id="df-save" class="btn-primary">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="track-overlay" class="overlay" hidden>
+      <div class="modal track-modal" role="dialog" aria-modal="true" aria-labelledby="track-title">
+        <header>
+          <span id="track-title">Track feature</span>
+          <button id="track-close" class="icon-btn" title="Close" tabindex="-1"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+        </header>
+        <ul id="track-list" class="track-list" role="listbox" tabindex="0" aria-labelledby="track-title"></ul>
       </div>
     </div>
 

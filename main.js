@@ -8,16 +8,12 @@ const {
   shell,
   Menu,
   clipboard,
-  safeStorage,
-  powerMonitor,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const net = require('net');
 const http = require('http');
 const crypto = require('crypto');
-const { EventEmitter } = require('events');
 const { execFile } = require('child_process');
 const pty = require('@lydell/node-pty');
 const log = require('./logger');
@@ -33,8 +29,6 @@ const { buildClaudeArgs } = require('./spawnargs');
 const { createCommandRunner } = require('./ccommand');
 const { ensureTrusted } = require('./claudetrust');
 const skillSync = require('./hooks/skillsync');
-const { parseServiceAccount, createFcmClient } = require('./fcm');
-const { createPushNotifier } = require('./pushnotify');
 const { gitBranch, isGitRepo, detectProjectType } = require('./gitinfo');
 const {
   execGit,
@@ -46,17 +40,9 @@ const {
   listRemoteBranches,
   resolveDiffBase,
 } = require('./gitops');
-const { createRingBuffer } = require('./ringbuffer');
-const { createConnectionHandler, createSizeTracker, createModeTracker } = require('./remoteproto');
-const transcript = require('./transcript');
-const remotefs = require('./remotefs');
 const docs = require('./docs');
 const workflowPhase = require('./workflowphase');
 const { createFeatureWatcher } = require('./featurewatch');
-const { createRemoteServer } = require('./remoteserver');
-const { loadOrCreateCert, regenerateCert } = require('./remotecert');
-const remoteAuth = require('./remoteauth');
-const QRCode = require('qrcode');
 
 // Last-resort handlers so a stray throw/rejection is recorded instead of dying
 // silently (or crashing the whole process with no trace).
@@ -77,17 +63,6 @@ let serverPort = 0;
 // can't forge events for a different agentId — closing agent-to-agent spoofing.
 const HOOK_SECRET = crypto.randomBytes(32).toString('hex');
 const agentSecret = (id) => hookAuth.agentSecret(HOOK_SECRET, id);
-
-// Remote access (phone app). Every pty chunk is appended to that agent's
-// scrollback ring buffer and published on remoteHub as ('data', id, seq, data);
-// exits as ('exit', id, info); agent-list snapshots as ('agents', frame). Each
-// remote connection (remoteproto.js) subscribes to the hub.
-const scrollback = new Map(); // agentId -> ring buffer
-const termModes = new Map(); // agentId -> mode tracker (replayed to the phone)
-const remoteHub = new EventEmitter();
-remoteHub.setMaxListeners(0); // one listener set per connected phone
-// One pty has one size: the last-active client (desktop or remote) owns it.
-const ptySizes = createSizeTracker();
 
 // Safe IPC to the renderer. A pty can emit data after the window is closed or
 // reloaded; `mainWindow?` is still truthy then but its webContents is destroyed,
@@ -449,23 +424,15 @@ function spawnAgent(id, cwd, opts = {}) {
     args = buildClaudeArgs({ resume: opts.resume, bypass: opts.bypass, prompt: opts.prompt });
   } catch (err) {
     sendToRenderer('agent:exit', { id, error: errMsg(err) });
-    remoteHub.emit('exit', id, { exitCode: null, error: errMsg(err) });
     return;
   }
-
-  // A phone-initiated spawn passes its own size so the first output is drawn
-  // at the phone's width instead of 80 cols until the first resize lands.
-  const isDim = (v) => Number.isInteger(v) && v >= 2 && v <= 500;
-  const sized = isDim(opts.cols) && isDim(opts.rows);
-  const cols = sized ? opts.cols : 80;
-  const rows = sized ? opts.rows : 30;
 
   let term;
   try {
     term = pty.spawn(shell, args, {
       name: 'xterm-color',
-      cols,
-      rows,
+      cols: 80,
+      rows: 30,
       cwd,
       // CC_CLI: the /command CLI the bundled skills call (`node "$CC_CLI" <op>`),
       // next to the hook script so it is unpacked from the asar too.
@@ -481,105 +448,16 @@ function spawnAgent(id, cwd, opts = {}) {
     // cwd gone (e.g. a removed worktree) or claude not found — report as an
     // immediate exit so the renderer can surface it rather than hang.
     sendToRenderer('agent:exit', { id, error: errMsg(err) });
-    remoteHub.emit('exit', id, { exitCode: null, error: errMsg(err) });
     return;
   }
 
-  const buf = createRingBuffer();
-  scrollback.set(id, buf);
-  const modes = createModeTracker();
-  termModes.set(id, modes);
-  // `owner`: which device the size belongs to (a restart passes it on).
-  ptySizes.request(id, opts.owner || (sized ? 'remote' : 'desktop'), cols, rows);
-
-  term.onData((data) => {
-    sendToRenderer('agent:data', { id, data });
-    modes.feed(data);
-    remoteHub.emit('data', id, buf.append(data), data);
-  });
+  term.onData((data) => sendToRenderer('agent:data', { id, data }));
   term.onExit(({ exitCode } = {}) => {
-    // A restart may already have put a new pty under this id.
-    if (agents.get(id) !== term) return;
     agents.delete(id);
-    scrollback.delete(id);
-    termModes.delete(id);
-    ptySizes.forget(id);
-    // Restarting: the old process ending is not the agent ending.
-    if (restarting.delete(id)) return;
     sendToRenderer('agent:exit', { id, exitCode });
-    remoteHub.emit('exit', id, { exitCode });
   });
 
   agents.set(id, term);
-}
-
-// Resize through the size tracker: an unchanged size never touches the pty (so
-// no needless app redraw), and the renderer is told when ownership flips so the
-// desktop knows to reclaim the size on its next activate/keystroke.
-// `repaint`: the caller needs a fresh full redraw even if the size is
-// unchanged (a phone attaching): nudge the height by one row and back, so the
-// app gets SIGWINCH and redraws.
-function resizeAgent(id, cols, rows, owner, { repaint = false } = {}) {
-  const term = agents.get(id);
-  if (!term) return;
-  const prevOwner = ptySizes.owner(id);
-  try {
-    if (ptySizes.request(id, owner, cols, rows)) {
-      term.resize(cols, rows);
-    } else if (repaint) {
-      term.resize(cols, rows > 2 ? rows - 1 : rows + 1);
-      term.resize(cols, rows);
-    }
-  } catch {
-    /* ignore resize on dead pty */
-  }
-  if (owner !== prevOwner) sendToRenderer('agent:sizeOwner', { id, owner });
-}
-
-// Restart an agent's pty in place (same id): stop the old process tree, wait
-// for it to exit, then spawn `opts` (a --resume at the new size). The old exit
-// is not reported to the renderer or the phone. Resolves true once the new pty
-// runs. Used when the phone or the desktop takes control of an agent.
-const restarting = new Set();
-
-// `claude stop <id>` ends a session left running in the background (its
-// conversation is kept). Errors (nothing running) are expected and ignored.
-function stopBackgroundSession(sessionId) {
-  if (!sessionId) return Promise.resolve();
-  return new Promise((resolve) => {
-    execFile(resolveClaude(), ['stop', String(sessionId).slice(0, 8)], { timeout: 8000, windowsHide: true }, () =>
-      resolve(),
-    );
-  });
-}
-
-function restartAgent(id, cwd, opts) {
-  return new Promise((resolve) => {
-    const old = agents.get(id);
-    let started = false;
-    const start = () => {
-      if (started) return;
-      started = true;
-      clearTimeout(fallback);
-      if (agents.get(id) === old) {
-        // The old pty never reported its exit: drop it and its state by hand.
-        agents.delete(id);
-        restarting.delete(id);
-      }
-      // The killed claude may have left its session running in the background,
-      // and `--resume` then refuses ("running in the background"). Stop it first.
-      stopBackgroundSession(opts && opts.resume).then(() => {
-        spawnAgent(id, cwd, opts);
-        resolve(agents.has(id));
-      });
-    };
-    if (!old) return start();
-    restarting.add(id);
-    // Grace for the OS to release the old process's handles (cwd lock).
-    old.onExit(() => setTimeout(start, 250));
-    const fallback = setTimeout(start, 5000);
-    killAgent(id);
-  });
 }
 
 // Kill the agent and its child processes. claude spawns children that keep a
@@ -716,7 +594,7 @@ async function workflowCwdAllowed(dir, cwd) {
 // IPC
 // ---------------------------------------------------------------------------
 
-// Register a folder as a project (desktop picker or phone). Idempotent.
+// Register a folder as a project. Idempotent.
 function addProjectDir(dir) {
   const projects = loadProjects();
   if (!projects.some((p) => normPath(p.dir) === normPath(dir))) {
@@ -1015,8 +893,6 @@ function registerIpc() {
     spawnAgent(id, cwd, opts);
   });
 
-  ipcMain.handle('agent:restart', (_e, { id, cwd, opts }) => restartAgent(id, cwd, opts));
-
   ipcMain.on('agent:input', (_e, { id, data }) => {
     try {
       agents.get(id)?.write(data);
@@ -1027,7 +903,11 @@ function registerIpc() {
 
   ipcMain.on('agent:resize', (_e, { id, cols, rows }) => {
     if (Number.isInteger(cols) && Number.isInteger(rows) && cols > 0 && rows > 0) {
-      resizeAgent(id, cols, rows, 'desktop');
+      try {
+        agents.get(id)?.resize(cols, rows);
+      } catch {
+        /* ignore resize on dead pty */
+      }
     }
   });
 
@@ -1039,9 +919,7 @@ function registerIpc() {
   // `-d` first — git refuses if the branch has commits not merged into its
   // upstream/HEAD, which `-D` would orphan. Only on that refusal do we surface a
   // clear warning and, if the user confirms, escalate to the destructive `-D`.
-  // `noPrompt` (phone): never show the force-delete dialog on the PC, where
-  // nobody may be watching; an unmerged branch is just kept and reported.
-  ipcMain.handle('git:delete-branch', async (_e, { dir, branch, noPrompt }) => {
+  ipcMain.handle('git:delete-branch', async (_e, { dir, branch }) => {
     if (!isKnownDir(dir)) return { ok: false, error: 'Unknown directory.' };
     // `--` ends option parsing before the positional branch name; a leading
     // '-' in `branch` is rejected up front too (belt-and-braces, see
@@ -1052,7 +930,6 @@ function registerIpc() {
     // Anything other than the "not fully merged" refusal is a real failure the
     // user should see as-is (branch missing, still checked out elsewhere, …).
     if (!/not fully merged/i.test(safe.error || '')) return safe;
-    if (noPrompt) return { ok: false, error: `Branch "${branch}" has unmerged commits, so it was kept.` };
 
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: 'warning',
@@ -1170,7 +1047,7 @@ function registerIpc() {
     return res;
   });
 
-  registerRemoteIpc();
+  registerCommandIpc();
 }
 
 // Docs config ({ folders, exts }) for the project or workspace record at
@@ -1203,11 +1080,6 @@ const DOC_OS_OPS = {
     return path.join(app.getPath('temp'), 'command-center-docs');
   },
 };
-
-// ---------------------------------------------------------------------------
-// Shared handlers — used by both the desktop IPC above and the remote rpc table
-// below, so the phone gets exactly the same guards and result shapes.
-// ---------------------------------------------------------------------------
 
 const enrich = (p) => ({ ...p, isGit: isGitRepo(p.dir), type: detectProjectTypeCached(p.dir) });
 
@@ -1260,230 +1132,18 @@ async function gitDiff(cwd, mode) {
 }
 
 // ---------------------------------------------------------------------------
-// Remote access (phone app) — opt-in WSS server. Protocol, auth, cert and the
-// server itself live in electron-free modules (remoteproto/remoteauth/
-// remotecert/remoteserver.js); this section is the main-process glue.
-//
-// The renderer stays the source of truth for agents: it pushes snapshots here
-// ('remote:agents') and executes spawn/resume/kill on request
-// ('remote:command'), so the desktop sidebar and the phone never disagree.
+// Agent mirror for `/command`. The renderer is the source of truth for agents:
+// it pushes the list here ('agents:sync') and runs spawn/forget on request
+// ('command:run'), so the sidebar and the CLI never disagree.
 // ---------------------------------------------------------------------------
 
-const REMOTE_FILE = path.join(app.getPath('userData'), 'remote.json');
-const REMOTE_CERT_DIR = path.join(app.getPath('userData'), 'remote');
-const REMOTE_DEFAULTS = { enabled: false, port: 47820, bindHost: '0.0.0.0', advertisedHost: '', tokenEnc: '', pushToken: '' };
 const RENDERER_COMMAND_TIMEOUT_MS = 5000;
-// Close codes the phone treats as terminal (no auto-reconnect).
-const CLOSE_REVOKED = 4001; // token/cert regenerated: re-pair needed
-const CLOSE_KICKED = 4003; // "Disconnect all" from the desktop
-
-const remote = {
-  server: null,
-  status: 'off', // off | starting | listening | error
-  error: null,
-  fingerprint: null,
-  lockout: remoteAuth.createLockout(), // in-memory: an app restart resets it
-};
-// Snapshot forwarded to phones. `seq` is main's own counter (monotonic across
-// renderer reloads); `rendererSeq` drops out-of-order pushes within one
-// renderer lifetime.
-let remoteAgents = { seq: 0, desktopUi: false, list: [] };
-let rendererSeq = 0;
+let agentList = [];
 const pendingCommands = new Map(); // reqId -> { resolve, reject, timer }
 let commandSeq = 0;
 
-function loadRemoteConfig() {
-  try {
-    return { ...REMOTE_DEFAULTS, ...readJsonSafe(REMOTE_FILE, {}) };
-  } catch (err) {
-    // Corrupt file (already backed up by readJsonSafe): fall back to defaults,
-    // i.e. remote access off. Never block startup on it.
-    log.warn('remote', 'remote.json unreadable — remote access disabled', err);
-    return { ...REMOTE_DEFAULTS };
-  }
-}
-
-function saveRemoteConfig(cfg) {
-  writeJsonAtomic(REMOTE_FILE, cfg);
-}
-
-// The pairing token, encrypted at rest with the OS keystore (DPAPI on
-// Windows). Created on first use. Never logged.
-function remoteToken(cfg) {
-  if (cfg.tokenEnc) {
-    try {
-      return safeStorage.decryptString(Buffer.from(cfg.tokenEnc, 'base64'));
-    } catch (err) {
-      log.warn('remote', 'stored remote token could not be decrypted — generating a new one', err);
-    }
-  }
-  return rotateRemoteToken(cfg);
-}
-
-function rotateRemoteToken(cfg) {
-  const token = remoteAuth.generateToken();
-  cfg.tokenEnc = safeStorage.encryptString(token).toString('base64');
-  saveRemoteConfig(cfg);
-  return token;
-}
-
-// ---- background alerts (Firebase Cloud Messaging) --------------------------
-// The phone has no always-on connection: it registers an FCM token when it
-// connects, and the PC pushes needs-input / finished alerts to it.
-
-const pushNotifier = createPushNotifier();
-let fcmClient; // undefined = not loaded yet, null = no usable key
-let pushError = null;
-
-// The send-only service account key that signs the pushes. Release builds
-// bundle it (release.yml, from a repo secret); for a dev run, drop it in
-// bundled/fcm-key.json (git-ignored). It can only send messages, so shipping
-// it in a public installer is acceptable.
-const BUNDLED_FCM_KEY = path.join(app.isPackaged ? process.resourcesPath : __dirname, 'bundled', 'fcm-key.json');
-
-function getFcm() {
-  if (fcmClient !== undefined) return fcmClient;
-  fcmClient = null;
-  if (!fs.existsSync(BUNDLED_FCM_KEY)) return fcmClient;
-  try {
-    fcmClient = createFcmClient(parseServiceAccount(fs.readFileSync(BUNDLED_FCM_KEY, 'utf8')));
-  } catch (err) {
-    log.warn('remote', 'bundled Firebase key could not be used', err);
-  }
-  return fcmClient;
-}
-
-// Resolves 'ok' | 'skipped' (no key or no phone registered yet) | 'error'.
-async function sendPush(data) {
-  const cfg = loadRemoteConfig();
-  const fcm = getFcm();
-  if (!fcm || !cfg.pushToken) return 'skipped';
-  try {
-    const result = await fcm.send(cfg.pushToken, data);
-    if (result === 'invalid-token') {
-      saveRemoteConfig({ ...loadRemoteConfig(), pushToken: '' }); // the phone registers again on its next connect
-      return 'skipped';
-    }
-    pushError = null;
-    return 'ok';
-  } catch (err) {
-    pushError = errMsg(err);
-    log.warn('remote', 'push failed', err);
-    return 'error';
-  }
-}
-
-function pushForAgents(snapshot) {
-  if (!snapshot.desktopUi || !remote.server) return;
-  const { notify, dismiss } = pushNotifier.apply(snapshot.list);
-  for (const n of notify) sendPush({ type: n.kind, agentId: n.id, label: n.label });
-  for (const d of dismiss) sendPush({ type: 'dismiss', kind: d.kind, agentId: d.id });
-}
-
-// Candidate addresses for the pairing QR: non-internal IPv4, Tailscale's
-// CGNAT range (100.64.0.0/10) first since it is stable and private.
-function remoteHostOptions() {
-  const out = [];
-  for (const [iface, addrs] of Object.entries(os.networkInterfaces())) {
-    for (const a of addrs || []) {
-      if (a.internal || a.family !== 'IPv4') continue;
-      const [o1, o2] = a.address.split('.').map(Number);
-      out.push({ address: a.address, iface, tailscale: o1 === 100 && o2 >= 64 && o2 <= 127 });
-    }
-  }
-  return out.sort((x, y) => Number(y.tailscale) - Number(x.tailscale));
-}
-
-function effectiveAdvertisedHost(cfg) {
-  return cfg.advertisedHost || remoteHostOptions()[0]?.address || '127.0.0.1';
-}
-
-// Decrypted token while the server runs (read per upgrade attempt, so a
-// Regenerate applies to the very next connection).
-let activeRemoteToken = null;
-
-async function startRemote() {
-  await stopRemote();
-  const cfg = loadRemoteConfig();
-  if (!cfg.enabled) return;
-  if (!safeStorage.isEncryptionAvailable()) {
-    remote.status = 'error';
-    remote.error = 'OS encryption is unavailable, so the pairing token cannot be stored safely.';
-    return;
-  }
-  remote.status = 'starting';
-  remote.error = null;
-  try {
-    activeRemoteToken = remoteToken(cfg);
-    const pems = await loadOrCreateCert(REMOTE_CERT_DIR, { hosts: [effectiveAdvertisedHost(cfg)] });
-    remote.fingerprint = pems.fingerprint;
-    const server = createRemoteServer({
-      cert: pems.cert,
-      key: pems.key,
-      getToken: () => activeRemoteToken,
-      lockout: remote.lockout,
-      log,
-      createHandler: ({ send, close }) =>
-        createConnectionHandler({
-          send,
-          close,
-          hub: remoteHub,
-          hasPty: (id) => agents.has(id),
-          getBuffer: (id) => scrollback.get(id) || null,
-          writeInput: (id, data) => {
-            try {
-              agents.get(id)?.write(data);
-            } catch {
-              /* pty exiting */
-            }
-          },
-          resize: resizeAgent,
-          sizeOwner: (id) => ptySizes.owner(id),
-          // The phone opens a terminal the desktop controls: the renderer
-          // restarts the session at the phone's size (false = no session).
-          takeover: (id, cols, rows) =>
-            rendererCommand('takeover', { id, owner: 'remote', cols, rows }, { timeoutMs: 20000 }).then(
-              (r) => !!(r && r.restarted),
-            ),
-          modePrefix: (id) => termModes.get(id)?.prefix() ?? '',
-          getAgents: () => remoteAgents,
-          registerPush: (token) => {
-            const cfg = loadRemoteConfig();
-            if (cfg.pushToken !== token) saveRemoteConfig({ ...cfg, pushToken: token });
-          },
-          rpc: remoteRpc,
-          log,
-        }),
-    });
-    await server.listen(cfg.port, cfg.bindHost);
-    remote.server = server;
-    remote.status = 'listening';
-    log.info('remote', `remote access listening on ${cfg.bindHost}:${cfg.port}`);
-  } catch (err) {
-    remote.status = 'error';
-    remote.error =
-      err && err.code === 'EADDRINUSE'
-        ? `Port ${cfg.port} is already in use.`
-        : err && err.code === 'EADDRNOTAVAIL'
-          ? `${cfg.bindHost} is not an address of this PC.`
-          : errMsg(err);
-    log.error('remote', 'could not start remote access', err);
-  }
-}
-
-async function stopRemote() {
-  const server = remote.server;
-  remote.server = null;
-  remote.status = 'off';
-  activeRemoteToken = null;
-  if (server) await server.close();
-}
-
-// Mark the desktop UI as gone (reload / crash) so phones show a banner instead
-// of a stale list; the next renderer push restores it.
-function markDesktopUiGone() {
-  rendererSeq = 0;
-  publishAgents({ desktopUi: false, list: remoteAgents.list });
+// A reload or renderer crash never answers what it was asked.
+function rejectPendingCommands() {
   for (const [reqId, p] of pendingCommands) {
     clearTimeout(p.timer);
     p.reject(new Error('Desktop window reloaded.'));
@@ -1491,14 +1151,7 @@ function markDesktopUiGone() {
   }
 }
 
-function publishAgents({ desktopUi, list }) {
-  remoteAgents = { seq: remoteAgents.seq + 1, desktopUi, list };
-  remoteHub.emit('agents', remoteAgents);
-  pushForAgents(remoteAgents);
-}
-
-// Only the fields the phone needs, coerced to the documented types — the
-// renderer is trusted, but a malformed entry must not reach the wire.
+// Coerced to the documented types: a malformed entry must not reach the CLI.
 function sanitizeAgent(a) {
   const str = (v) => (typeof v === 'string' ? v : '');
   return {
@@ -1508,14 +1161,12 @@ function sanitizeAgent(a) {
     cwd: str(a && a.cwd),
     branch: a && typeof a.branch === 'string' ? a.branch : null,
     isMain: !(a && a.isMain === false),
-    remote: !!(a && a.remote),
     status: str(a && a.status),
     dormant: !!(a && a.dormant),
   };
 }
 
-// Invoke-style round trip to the renderer: it runs spawn/resume/kill and
-// answers on 'remote:command-result'.
+// Invoke-style round trip to the renderer: it answers on 'command:result'.
 function rendererCommand(op, args, { timeoutMs = RENDERER_COMMAND_TIMEOUT_MS } = {}) {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
     return Promise.reject(new Error('Desktop window is not available.'));
@@ -1527,24 +1178,8 @@ function rendererCommand(op, args, { timeoutMs = RENDERER_COMMAND_TIMEOUT_MS } =
       reject(new Error('Desktop did not respond.'));
     }, timeoutMs);
     pendingCommands.set(reqId, { resolve, reject, timer });
-    sendToRenderer('remote:command', { reqId, op, args });
+    sendToRenderer('command:run', { reqId, op, args });
   });
-}
-
-// A remote spawn may only target a saved project/workspace root (never just
-// any dir this process once spawned into), and for a project only that root or
-// one of its registered worktrees.
-async function validateRemoteSpawn(dir, cwd) {
-  const d = normPath(dir);
-  const c = normPath(cwd);
-  if (loadWorkspaces().some((w) => normPath(w.dir) === d)) {
-    if (c !== d) throw new Error('A workspace agent must run in the workspace folder.');
-    return;
-  }
-  if (!loadProjects().some((p) => normPath(p.dir) === d)) throw new Error('Unknown project.');
-  if (c === d) return;
-  const worktrees = await listWorktrees(dir);
-  if (!worktrees.some((w) => normPath(w.path) === c)) throw new Error('Not a worktree of this project.');
 }
 
 // ---------------------------------------------------------------------------
@@ -1560,7 +1195,7 @@ const commandRunner = createCommandRunner({
   roots: loadPathRoots,
   projects: loadProjects,
   workspaces: loadWorkspaces,
-  agents: () => remoteAgents.list,
+  agents: () => agentList,
   isGit: (dir) => isGitRepo(dir),
   defaultRef: (dir) => resolveDiffBase(dir),
   // The project's own folder, or one of its linked worktrees. Compared with
@@ -1593,141 +1228,12 @@ function runCommand(agentId, op, args) {
   return commandRunner.run(agentId, op, args);
 }
 
-const REMOTE_RPC = {
-  'projects.list': () => loadProjects().map(enrich),
-  'workspaces.list': () => loadWorkspaces().map(enrich),
-  'worktrees.list': ({ dir }) => (isKnownDir(dir) ? listWorktrees(dir) : []),
-  spawn: async ({ dir, cwd, cols, rows }) => {
-    await validateRemoteSpawn(dir, cwd);
-    return rendererCommand('spawn', { dir, cwd, cols, rows });
-  },
-  resume: ({ id, cols, rows }) => rendererCommand('resume', { id, cols, rows }),
-  kill: ({ id }) => rendererCommand('kill', { id }),
-  'git.diffstat': ({ cwd }) => gitDiffStat(cwd),
-  'git.diff': ({ cwd, mode }) => gitDiff(cwd, mode),
-  'git.fetch': ({ cwd }) => gitFetch(cwd),
-  'git.pull': ({ cwd }) => gitPull(cwd),
-  'agent.rename': ({ id, name }) => rendererCommand('rename', { id, name: name.trim() }),
-  // Stops the agent, waits for it to exit and may run git: far over 5s.
-  'agent.forget': ({ id, deleteWorktree = false, deleteBranch = false, force = false }) =>
-    rendererCommand('forget', { id, deleteWorktree, deleteBranch, force }, { timeoutMs: 120000 }),
-  'fs.list': ({ path: p }) => remotefs.listDirs(p),
-  'project.add': async ({ dir }) => {
-    if (!(await remotefs.isDirectory(dir))) throw new Error('Folder not found.');
-    const projects = addProjectDir(path.resolve(dir));
-    sendToRenderer('projects:changed');
-    return projects.map(enrich);
-  },
-  'workspace.create': async ({ parent, name, useParent }) => {
-    if (!(await remotefs.isDirectory(parent))) throw new Error('Folder not found.');
-    const res = createWorkspace({ parent: path.resolve(parent), name, useParent });
-    if (res.error) throw new Error(res.error);
-    sendToRenderer('projects:changed');
-    return res;
-  },
-  transcript: async ({ id }) => {
-    const { sessionId } = await rendererCommand('session', { id });
-    if (!sessionId) return { entries: [] }; // no prompt sent yet
-    return { entries: transcript.parseTranscript(await readTranscriptTail(sessionId)) };
-  },
-};
-
-// Claude Code keeps each session at ~/.claude/projects/<encoded cwd>/<id>.jsonl.
-// Session ids are UUIDs, so look the file up by name instead of re-deriving
-// Claude Code's folder encoding.
-const TRANSCRIPT_TAIL_BYTES = 8 * 1024 * 1024;
-async function readTranscriptTail(sessionId) {
-  if (!transcript.isSessionId(sessionId)) throw new Error('Invalid session.');
-  const root = path.join(os.homedir(), '.claude', 'projects');
-  let dirs = [];
-  try {
-    dirs = await fs.promises.readdir(root, { withFileTypes: true });
-  } catch {
-    throw new Error('No Claude Code transcripts found.');
-  }
-  for (const d of dirs) {
-    if (!d.isDirectory()) continue;
-    const file = path.join(root, d.name, `${sessionId}.jsonl`);
-    let fh;
-    try {
-      fh = await fs.promises.open(file, 'r');
-    } catch {
-      continue;
-    }
-    try {
-      const { size } = await fh.stat();
-      const start = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
-      const buf = Buffer.alloc(size - start);
-      await fh.read(buf, 0, buf.length, start);
-      const text = buf.toString('utf8');
-      // A tail read starts mid-line: drop the partial first line.
-      return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
-    } finally {
-      await fh.close();
-    }
-  }
-  throw new Error('Transcript not found.');
-}
-
-// Methods and args were already validated by remoteproto.parseClientFrame.
-async function remoteRpc(method, args) {
-  return REMOTE_RPC[method](args);
-}
-
-function remoteConfigView() {
-  const cfg = loadRemoteConfig();
-  return {
-    enabled: cfg.enabled,
-    port: cfg.port,
-    bindHost: cfg.bindHost,
-    advertisedHost: cfg.advertisedHost,
-    effectiveHost: effectiveAdvertisedHost(cfg),
-    hostOptions: remoteHostOptions(),
-    status: remote.status,
-    error: remote.error,
-    fingerprint: remote.fingerprint,
-    clients: remote.server ? remote.server.clients() : [],
-    push: {
-      configured: !!getFcm(),
-      projectId: getFcm()?.projectId ?? null,
-      phoneRegistered: !!cfg.pushToken,
-      error: pushError,
-    },
-  };
-}
-
-function validateRemotePatch(patch) {
-  const out = {};
-  if ('enabled' in patch) out.enabled = !!patch.enabled;
-  if ('port' in patch) {
-    if (!Number.isInteger(patch.port) || patch.port < 1024 || patch.port > 65535) {
-      throw new Error('Port must be a whole number between 1024 and 65535.');
-    }
-    out.port = patch.port;
-  }
-  if ('bindHost' in patch) {
-    if (!net.isIP(String(patch.bindHost))) throw new Error('Bind address must be an IP address (e.g. 0.0.0.0).');
-    out.bindHost = String(patch.bindHost);
-  }
-  if ('advertisedHost' in patch) {
-    const h = String(patch.advertisedHost || '').trim();
-    if (h && !/^[A-Za-z0-9.-]{1,253}$/.test(h) && !net.isIP(h)) {
-      throw new Error('Advertised host must be an IP address or host name.');
-    }
-    out.advertisedHost = h;
-  }
-  return out;
-}
-
-function registerRemoteIpc() {
-  ipcMain.on('remote:agents', (_e, snap) => {
-    if (!snap || !Number.isInteger(snap.seq) || !Array.isArray(snap.list)) return;
-    if (snap.seq <= rendererSeq) return; // out of order within this renderer lifetime
-    rendererSeq = snap.seq;
-    publishAgents({ desktopUi: true, list: snap.list.map(sanitizeAgent).filter((a) => a.id) });
+function registerCommandIpc() {
+  ipcMain.on('agents:sync', (_e, list) => {
+    if (Array.isArray(list)) agentList = list.map(sanitizeAgent).filter((a) => a.id);
   });
 
-  ipcMain.on('remote:command-result', (_e, { reqId, ok, result, error } = {}) => {
+  ipcMain.on('command:result', (_e, { reqId, ok, result, error } = {}) => {
     const p = pendingCommands.get(reqId);
     if (!p) return;
     pendingCommands.delete(reqId);
@@ -1785,70 +1291,6 @@ function registerRemoteIpc() {
     if (canceled || !filePaths[0]) return { canceled: true };
     return { path: filePaths[0] };
   });
-
-  ipcMain.handle('remote:getConfig', () => remoteConfigView());
-
-  ipcMain.handle('remote:setConfig', async (_e, patch = {}) => {
-    let changes;
-    try {
-      changes = validateRemotePatch(patch);
-    } catch (err) {
-      return { ...remoteConfigView(), error: err.message };
-    }
-    saveRemoteConfig({ ...loadRemoteConfig(), ...changes });
-    if (loadRemoteConfig().enabled) await startRemote();
-    else await stopRemote();
-    return remoteConfigView();
-  });
-
-  // Rotate token + cert: every paired phone must re-pair. Connected clients are
-  // closed with CLOSE_REVOKED first so they stop retrying with the old token.
-  ipcMain.handle('remote:regenerate', async () => {
-    if (!safeStorage.isEncryptionAvailable()) {
-      return { ...remoteConfigView(), error: 'OS encryption is unavailable.' };
-    }
-    const cfg = loadRemoteConfig();
-    if (remote.server) remote.server.closeAll(CLOSE_REVOKED, 'pairing revoked');
-    const token = rotateRemoteToken(cfg);
-    saveRemoteConfig({ ...loadRemoteConfig(), pushToken: '' }); // paired phones must register again
-    const pems = await regenerateCert(REMOTE_CERT_DIR, { hosts: [effectiveAdvertisedHost(cfg)] });
-    remote.fingerprint = pems.fingerprint;
-    if (remote.server) {
-      activeRemoteToken = token;
-      remote.server.setSecureContext({ cert: pems.cert, key: pems.key });
-    }
-    log.info('remote', 'pairing token and certificate regenerated');
-    return remoteConfigView();
-  });
-
-  ipcMain.handle('remote:testPush', async () => ({
-    result: await sendPush({ type: 'test' }),
-    config: remoteConfigView(),
-  }));
-
-  ipcMain.handle('remote:disconnectAll', () => {
-    if (remote.server) remote.server.closeAll(CLOSE_KICKED, 'disconnected by desktop');
-    return remoteConfigView();
-  });
-
-  // The pairing code and its QR image (rendered here so the renderer CSP can
-  // stay script-src 'self'). Only while listening, when the fingerprint and
-  // token are known to match what the server presents.
-  ipcMain.handle('remote:getPairing', async () => {
-    if (remote.status !== 'listening' || !activeRemoteToken || !remote.fingerprint) {
-      return { error: 'Remote access is not running.' };
-    }
-    const cfg = loadRemoteConfig();
-    const host = effectiveAdvertisedHost(cfg);
-    const url = `wss://${net.isIPv6(host) ? `[${host}]` : host}:${cfg.port}`;
-    try {
-      const code = remoteAuth.encodePairing({ v: 1, url, token: activeRemoteToken, certSha256: remote.fingerprint });
-      const qr = await QRCode.toDataURL(code, { errorCorrectionLevel: 'M', margin: 1, width: 220 });
-      return { code, qr, url };
-    } catch (err) {
-      return { error: err.message };
-    }
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1883,9 +1325,8 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', (event) => {
     event.preventDefault();
   });
-  // A reload or renderer crash drops the agent registry the phone mirrors.
-  mainWindow.webContents.on('did-start-loading', markDesktopUiGone);
-  mainWindow.webContents.on('render-process-gone', markDesktopUiGone);
+  mainWindow.webContents.on('did-start-loading', rejectPendingCommands);
+  mainWindow.webContents.on('render-process-gone', rejectPendingCommands);
   mainWindow.loadFile(path.join('renderer', 'index.html'));
 }
 
@@ -1913,11 +1354,6 @@ if (!gotSingleInstanceLock) {
     await startServer();
     createWindow();
     log.info('main', `app ready — logging to ${log.logFilePath()}`);
-    // safeStorage (the token at rest) is only usable after ready.
-    await startRemote();
-    // Sleep leaves established phone sockets half-open; ping them right away
-    // on wake instead of waiting for the next heartbeat tick.
-    powerMonitor.on('resume', () => remote.server?.heartbeat());
     await ensureHooksInstalled();
     await ensureSkillsInstalled();
 
@@ -1928,7 +1364,6 @@ if (!gotSingleInstanceLock) {
 }
 
 app.on('window-all-closed', () => {
-  stopRemote();
   featureWatcher.dispose();
   for (const term of agents.values()) term.kill();
   if (process.platform !== 'darwin') app.quit();

@@ -1619,75 +1619,6 @@ body.resizing #terminals {
   overflow-wrap: anywhere;
 }
 
-/* ---- settings: remote access tab ---- */
-.modal .remote-status {
-  margin: 0;
-  font-size: var(--t-sm);
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-
-.modal .remote-status.is-error,
-.modal .remote-warn {
-  color: var(--danger);
-}
-
-.modal .remote-warn {
-  margin: 0;
-  font-size: var(--t-sm);
-}
-
-.remote-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space);
-}
-
-.remote-actions .btn-ghost {
-  padding: 6px 10px;
-  font-size: var(--t-sm);
-}
-
-.btn-ghost:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.btn-ghost.danger {
-  color: var(--danger);
-}
-
-.remote-qr {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  text-align: center;
-}
-
-.remote-qr[hidden] {
-  display: none;
-}
-
-.remote-qr img {
-  width: 220px;
-  height: 220px;
-  border-radius: var(--radius);
-  background: #fff; /* quiet zone stays white in dark mode so phones can scan */
-}
-
-.remote-clients {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--t-sm);
-  color: var(--fg);
-}
-
-.remote-clients .is-empty {
-  color: var(--muted);
-}
-
 /* toggle switch (wraps a hidden checkbox) */
 .switch {
   position: relative;
@@ -2430,37 +2361,6 @@ body.resizing #terminals {
 
 .diff-line.ctx .code {
   color: var(--fg);
-}
-
-/* "Working remotely": covers an agent's terminal (absolutely positioned
-   already) while the phone has control. */
-.remote-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg);
-}
-
-.remote-overlay[hidden] {
-  display: none;
-}
-
-.remote-box {
-  text-align: center;
-}
-
-.remote-title {
-  font-size: 18px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.remote-box p {
-  margin: 0 0 16px;
-  color: var(--muted);
 }
 
 /* ---- docs panel (plans and reviews) ----

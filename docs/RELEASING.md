@@ -7,8 +7,7 @@ Every push to `main` runs `.github/workflows/release.yml`:
 1. **Tag.** `github-tag-action` reads the commit messages since the last tag and picks the next [semantic version](https://semver.org/): `feat:` is a minor version, `fix:` a patch, `feat!:` or a `BREAKING CHANGE:` footer a major one. Other commits (`docs:`, `test:`, `chore:`, `refactor:`) make no release and the run ends there.
 2. **Draft.** A draft pre-release is created for the tag.
 3. **Windows.** electron-builder builds the NSIS installer and the portable exe, signing them when signing is configured (see below), and uploads both to the draft.
-4. **Android.** The phone APK is built, signed and uploaded to the draft (see [`mobile/README.md`](../mobile/README.md#release-signing-one-time-setup)).
-5. **Publish.** When both uploads succeeded the draft becomes a pre-release.
+4. **Publish.** When the upload succeeded the draft becomes a pre-release.
 
 Run the **Promote Release** workflow (Actions tab, optional tag) to turn a pre-release into the stable, latest release.
 
