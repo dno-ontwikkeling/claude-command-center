@@ -13,7 +13,6 @@ import type {
   PathsConfig,
   PickRootResult,
   Project,
-  RemoteConfig,
   RemoveWorktreeResult,
   Worktree,
 } from './ipc';
@@ -54,11 +53,6 @@ interface InvokeChannelMap {
   'paths:getConfig': PathsConfig;
   'paths:setConfig': PathsConfig;
   'paths:pickRoot': PickRootResult;
-  'remote:getConfig': RemoteConfig;
-  'remote:setConfig': RemoteConfig;
-  'remote:regenerate': RemoteConfig;
-  'remote:disconnectAll': RemoteConfig;
-  'remote:getPairing': { code?: string; qr?: string; url?: string; error?: string };
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

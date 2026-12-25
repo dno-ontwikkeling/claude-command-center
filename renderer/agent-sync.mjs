@@ -1,15 +1,14 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Pure helpers for mirroring the agent list to the phone app (via main). No DOM
-// or window.api use, so they're unit tested (test/remote-sync.test.mjs); the
-// wiring (subscriptions, window.api calls, remote commands) lives in agents.js.
+// Pure helpers for mirroring the agent list to main (for `/command`). No DOM
+// or window.api use, so they're unit tested (test/agent-sync.test.mjs); the
+// wiring (subscriptions, window.api calls, commands) lives in agents.js.
 // ---------------------------------------------------------------------------
 
-// The wire shape (see test/fixtures/remote-proto/frames.json `agents` list).
 // `label` is the same display label the sidebar shows (passed in, so this
 // module stays free of state.js imports).
-export function buildRemoteSnapshot(agents, dormant, displayLabel) {
+export function buildAgentSnapshot(agents, dormant, displayLabel) {
   const out = [];
   for (const [id, a] of agents) {
     out.push({
@@ -21,8 +20,6 @@ export function buildRemoteSnapshot(agents, dormant, displayLabel) {
       isMain: a.isMain !== false,
       status: a.status || 'busy',
       dormant: false,
-      // The phone has control (the desktop shows "Working remotely").
-      remote: a.sizeOwner === 'remote',
     });
   }
   for (const [id, d] of dormant) {
@@ -35,7 +32,6 @@ export function buildRemoteSnapshot(agents, dormant, displayLabel) {
       isMain: d.isMain !== false,
       status: 'dead',
       dormant: true,
-      remote: false,
     });
   }
   return out;
@@ -46,18 +42,16 @@ export function snapshotChanged(prev, next) {
 }
 
 // Debounced, change-only pusher. Status flips busy<->idle on every output lull,
-// so bursts are coalesced and identical snapshots never cross IPC. `seq`
-// increments per push so main can drop out-of-order snapshots.
+// so bursts are coalesced and identical snapshots never cross IPC.
 export function createSnapshotPusher({ build, push, delayMs = 150, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let timer = null;
   let last = null;
-  let seq = 0;
   function flush() {
     timer = null;
     const list = build();
     if (!snapshotChanged(last, list)) return;
     last = list;
-    push({ seq: ++seq, list });
+    push(list);
   }
   return {
     schedule() {

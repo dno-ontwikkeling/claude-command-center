@@ -4,7 +4,7 @@
 
 import { els } from './dom.js';
 import { agents, agentSeq, pendingExit, dormant, state, persistAgents, agentsForDir, dormantForDir, notifyAgentsChanged, record, displayLabel, onAgentsChanged, onStatusChanged } from './state.js';
-import { buildRemoteSnapshot, createSnapshotPusher } from './remote-sync.mjs';
+import { buildAgentSnapshot, createSnapshotPusher } from './agent-sync.mjs';
 import { settings, termOpts } from './settings.js';
 import { confirmDialog, promptText, closeMenu } from './modals.js';
 import { updateStageBar, openSearch } from './stage.js';
@@ -63,12 +63,10 @@ document.addEventListener('mousedown', (e) => {
 
 // `restore` resumes a dormant agent: it reuses the old id/label and passes the
 // stored session id so Claude reopens the same conversation (`claude --resume`).
-// `opts` comes from a phone-initiated spawn: `background` adds the agent
-// without switching the desktop's visible terminal; `cols`/`rows` size the pty
-// for the phone from the start; `prompt` is a first prompt for a new session
-// (a `/command` spawn), ignored on resume; `feature` is the feature the new
-// session tracks (see agent-phase.mjs; a restore carries its own). Returns the
-// agent id.
+// `opts` comes from a `/command` spawn: `background` adds the agent without
+// switching the visible terminal; `prompt` is a first prompt for a new session,
+// ignored on resume; `feature` is the feature the new session tracks (see
+// agent-phase.mjs; a restore carries its own). Returns the agent id.
 export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
   let id, label;
   if (restore) {
@@ -84,16 +82,6 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
   const el = document.createElement('div');
   el.className = 'term';
   els.terminals.appendChild(el);
-
-  // Shown instead of the terminal while the phone has control of this agent.
-  const remoteOverlay = document.createElement('div');
-  remoteOverlay.className = 'remote-overlay';
-  remoteOverlay.hidden = true;
-  remoteOverlay.innerHTML =
-    '<div class="remote-box"><div class="remote-title">Working remotely</div>' +
-    '<p>This agent is being used from your phone.</p>' +
-    '<button class="btn-primary">Take over</button></div>';
-  remoteOverlay.querySelector('button').addEventListener('click', () => takeOver(id));
 
   const term = new Terminal({
     ...termOpts(),
@@ -114,7 +102,6 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
     new WebLinksAddon.WebLinksAddon((_e, uri) => window.api.openExternal(uri))
   );
   term.open(el);
-  el.appendChild(remoteOverlay);
 
   // Claude's TUI repaints constantly (spinner/status line), and every repaint
   // wipes the xterm selection. Waiting for mouseup / Ctrl+C / a right-click to
@@ -201,13 +188,10 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
 
   // Refit whenever the panel changes size. Skipped while hidden (0 size),
   // so the pty is sized to the real visible panel, not the initial 80x30.
-  // While the phone owns the pty size, only the local view refits: a layout
-  // change here must not snap the phone's terminal back to desktop size.
   const refit = () => {
     if (el.clientHeight === 0 || el.clientWidth === 0) return;
     try {
       fit.fit();
-      if (agents.get(id)?.sizeOwner === 'remote') return;
       window.api.resize(id, term.cols, term.rows);
     } catch {
       /* terminal disposed */
@@ -233,7 +217,6 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
     el,
     ro,
     refit,
-    remoteOverlay,
     order: restore?.order ?? Date.now(),
     // A resumed agent keeps its manual In review mark (agent-review.mjs).
     inReview: !!restore?.inReview,
@@ -244,14 +227,8 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
   window.api.spawn(id, cwd, {
     bypass: settings.bypass,
     resume: restore?.sessionId || null,
-    cols: opts.cols,
-    rows: opts.rows,
     prompt: restore ? undefined : opts.prompt,
   });
-  if (opts.cols && opts.rows) {
-    agents.get(id).sizeOwner = 'remote';
-    syncRemoteOverlay(id);
-  }
   persistAgents();
   notifyAgentsChanged();
   if (!opts.background) activate(id);
@@ -259,8 +236,8 @@ export function spawn(dir, cwd, branch, isMain, restore = null, opts = {}) {
 }
 
 // Resume a dormant agent into a live one, reopening its Claude session.
-// `opts` as for spawn (phone-initiated resume). Returns the id, or null.
-export function resume(id, opts = {}) {
+// Returns the id, or null.
+export function resume(id) {
   const d = dormant.get(id);
   if (!d) return null;
   dormant.delete(id);
@@ -279,8 +256,7 @@ export function resume(id, opts = {}) {
       // Resuming a New record starts its search now, so a feature created
       // while it slept is not pinned by mistake.
       feature: d.feature?.mode === 'new' ? { mode: 'new', since: Date.now() } : d.feature,
-    },
-    opts
+    }
   );
 }
 
@@ -322,11 +298,10 @@ export function sleepAgent(id) {
 // Forget: stop the session and stop tracking it. With `deleteWorktree` a
 // separate worktree's folder is removed too (and optionally its branch). The
 // agent is always fully exited first: its cwd would otherwise keep a file lock
-// on the folder. Dialog-free (desktop and phone confirm first); when git
-// refuses, the agent stays tracked as sleeping and { needsForce } asks the
-// caller to confirm a force remove. `prompt` lets git:delete-branch show its
-// "force delete unmerged branch?" dialog (desktop only).
-export async function forgetAgent(id, { deleteWorktree = false, deleteBranch = false, force = false, prompt = false } = {}) {
+// on the folder. Dialog-free (the caller confirms first); when git refuses, the
+// agent stays tracked as sleeping and { needsForce } asks the caller to confirm
+// a force remove.
+export async function forgetAgent(id, { deleteWorktree = false, deleteBranch = false, force = false } = {}) {
   const live = agents.get(id);
   const a = live || dormant.get(id);
   if (!a) throw new Error('Unknown agent.');
@@ -351,7 +326,7 @@ export async function forgetAgent(id, { deleteWorktree = false, deleteBranch = f
   // only now that the worktree is gone.
   let branchError = null;
   if (deleteBranch && branch) {
-    const del = await window.api.gitDeleteBranch(dir, branch, { noPrompt: !prompt });
+    const del = await window.api.gitDeleteBranch(dir, branch);
     if (del.error && !del.cancelled) branchError = del.error;
   }
   return { ok: true, cleanupError: res.cleanupIncomplete ? res.error : null, branchError };
@@ -472,8 +447,6 @@ export function activate(id) {
     // Viewing an agent that finished while unfocused clears the "unseen" flag;
     // it stays as plain "done".
     if (a.status === 'unseen') setStatus(id, 'done');
-    // While the phone has control this shows "Working remotely" (Take over
-    // restarts it here); opening the agent alone doesn't take it back.
     requestAnimationFrame(() => {
       a.refit();
       a.term.focus();
@@ -537,76 +510,24 @@ window.api.onExit(({ id, exitCode, error }) => {
 window.api.onEvent(handleAgentEvent);
 
 // ---------------------------------------------------------------------------
-// Remote access (phone app) — this renderer is the source of truth for agents,
-// so main mirrors the list from here and asks us to run phone actions.
+// Agent mirror: this renderer is the source of truth for agents, so main
+// mirrors the list from here and asks us to run `/command` actions.
 // ---------------------------------------------------------------------------
 
-const remotePusher = createSnapshotPusher({
-  build: () => buildRemoteSnapshot(agents, dormant, displayLabel),
-  push: (snapshot) => window.api.pushRemoteAgents(snapshot),
+const agentPusher = createSnapshotPusher({
+  build: () => buildAgentSnapshot(agents, dormant, displayLabel),
+  push: (list) => window.api.syncAgents(list),
 });
-onAgentsChanged(remotePusher.schedule);
-onStatusChanged(remotePusher.schedule);
+onAgentsChanged(agentPusher.schedule);
+onStatusChanged(agentPusher.schedule);
 
 /** Push the first snapshot once startup state (dormant rows) is loaded. */
-export function startRemoteSync() {
-  remotePusher.schedule();
-}
-
-// Main tells us when the pty size changes hands without a restart (an agent
-// with no session to resume).
-window.api.onSizeOwner(({ id, owner }) => {
-  const a = agents.get(id);
-  if (!a) return;
-  a.sizeOwner = owner;
-  syncRemoteOverlay(id);
-  remotePusher.schedule();
-});
-
-function syncRemoteOverlay(id) {
-  const a = agents.get(id);
-  if (a) a.remoteOverlay.hidden = a.sizeOwner !== 'remote';
-}
-
-// Hand an agent to a device by restarting its session there (--resume at that
-// device's size): the app reprints the conversation at the new width, so the
-// terminal on that device has a clean, complete scrollback. A turn in progress
-// is interrupted (type "continue" to pick it up). Returns false
-// when there is no session to resume yet (nothing was sent): callers fall back
-// to a plain resize.
-export async function restartFor(id, { owner, cols, rows }) {
-  const a = agents.get(id);
-  if (!a || !a.sessionId || !a.used || a.restarting) return false;
-  a.restarting = true;
-  a.sizeOwner = owner;
-  syncRemoteOverlay(id);
-  a.term.reset();
-  try {
-    return await window.api.restart(id, a.cwd, { bypass: settings.bypass, resume: a.sessionId, cols, rows, owner });
-  } finally {
-    a.restarting = false;
-    remotePusher.schedule();
-  }
-}
-
-// "Take over" on the desktop's "Working remotely" page.
-async function takeOver(id) {
-  const a = agents.get(id);
-  if (!a) return;
-  const dims = a.fit.proposeDimensions() || { cols: a.term.cols, rows: a.term.rows };
-  const restarted = await restartFor(id, { owner: 'desktop', cols: dims.cols, rows: dims.rows });
-  if (!restarted) {
-    // No session to resume: just take the size back.
-    a.sizeOwner = 'desktop';
-    syncRemoteOverlay(id);
-    a.refit();
-    remotePusher.schedule();
-  }
-  a.term.focus();
+export function startAgentSync() {
+  agentPusher.schedule();
 }
 
 // `/command` spawn `feature` ({"slug"} | {"new": true} | absent) as an agent
-// feature. Absent (phone spawns too) is None. Never asks anything: this runs
+// feature. Absent is None. Never asks anything: this runs
 // under the 5 s command timeout.
 function featureFromCommand(f) {
   if (f && typeof f === 'object' && f.new === true) return { mode: 'new', since: Date.now() };
@@ -614,16 +535,15 @@ function featureFromCommand(f) {
   return { mode: 'none' };
 }
 
-const remoteCommands = {
-  // Phone and `/command` spawns follow the desktop's bypass setting (spawn()
-  // reads it), and never steal the desktop's visible terminal. A `/command`
-  // spawn passes `kind`: a workspace it just registered may not be in
-  // state.workspacesData yet (projects:changed redraws the row). `prompt` is
-  // the new session's first prompt.
-  async spawn({ dir, cwd, cols, rows, prompt, kind, feature }) {
+const commands = {
+  // Spawns follow the desktop's bypass setting (spawn() reads it), and never
+  // steal the visible terminal. A spawn passes `kind`: a workspace it just
+  // registered may not be in state.workspacesData yet (projects:changed redraws
+  // the row). `prompt` is the new session's first prompt.
+  async spawn({ dir, cwd, prompt, kind, feature }) {
     const workspace = kind ? kind === 'workspace' : state.workspacesData.some((w) => w.dir === dir);
     const branch = workspace ? null : await window.api.gitBranch(cwd);
-    const id = spawn(dir, cwd, branch, cwd === dir, null, { background: true, cols, rows, prompt, feature: featureFromCommand(feature) });
+    const id = spawn(dir, cwd, branch, cwd === dir, null, { background: true, prompt, feature: featureFromCommand(feature) });
     return { id };
   },
   // `/command` forget: every session in one folder (live and sleeping) goes
@@ -656,49 +576,15 @@ const remoteCommands = {
     untrackAll();
     return { ok: true, cleanupError: res.cleanupIncomplete ? res.error : null };
   },
-  resume({ id, cols, rows }) {
-    if (!dormant.has(id)) throw new Error('Not a dormant agent.');
-    return { id: resume(id, { background: true, cols, rows }) };
-  },
-  // The Claude session id behind an agent (live or dormant), for the phone's
-  // history view; main reads the transcript itself.
-  session({ id }) {
-    const a = agents.get(id) || dormant.get(id);
-    if (!a) throw new Error('Unknown agent.');
-    return { sessionId: a.sessionId || null };
-  },
-  rename({ id, name }) {
-    const a = agents.get(id) || dormant.get(id);
-    if (!a) throw new Error('Unknown agent.');
-    a.customLabel = name;
-    persistAgents();
-    notifyAgentsChanged();
-    return { id };
-  },
-  // Same as the desktop menu's Forget (the phone confirms first).
-  forget({ id, deleteWorktree, deleteBranch, force }) {
-    return forgetAgent(id, { deleteWorktree, deleteBranch, force });
-  },
-  // The phone opens a terminal the desktop controls: restart it at the
-  // phone's size ({ restarted: false } = no session yet, main falls back).
-  async takeover({ id, owner, cols, rows }) {
-    return { restarted: await restartFor(id, { owner, cols, rows }) };
-  },
-  // Same as the desktop menu's Sleep: a used session stays tracked (sleeping).
-  kill({ id }) {
-    if (!agents.has(id)) throw new Error('Agent is not running.');
-    removeAgent(id);
-    return { id };
-  },
 };
 
-window.api.onRemoteCommand(async ({ reqId, op, args }) => {
+window.api.onCommand(async ({ reqId, op, args }) => {
   try {
-    const fn = remoteCommands[op];
+    const fn = commands[op];
     if (!fn) throw new Error(`Unknown command: ${op}`);
     const result = await fn(args);
-    window.api.sendRemoteCommandResult({ reqId, ok: true, result });
+    window.api.sendCommandResult({ reqId, ok: true, result });
   } catch (err) {
-    window.api.sendRemoteCommandResult({ reqId, ok: false, error: (err && err.message) || String(err) });
+    window.api.sendCommandResult({ reqId, ok: false, error: (err && err.message) || String(err) });
   }
 });

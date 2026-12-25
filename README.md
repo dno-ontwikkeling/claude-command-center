@@ -9,7 +9,7 @@ with a status dot that reflects what the agent is doing right now.
 - **Saved project list** — add a folder once, click to launch an agent there.
 - **Live terminal** — full interactive `claude` session per project (xterm.js +
   PTY). Type as you would in a normal terminal.
-- **Agent menu** — every agent has the same menu on the desktop and the phone:
+- **Agent menu** — every agent has a menu:
   **Rename**, **Sleep** (stop the session but keep it in the list) or
   **Resume**, and **Forget** (stop it and drop it from the list; for a worktree
   you can also delete its folder and branch — the session is stopped first so
@@ -67,7 +67,7 @@ with a status dot that reflects what the agent is doing right now.
     (the default) or **None**; Escape starts nothing. A folder without features
     uses New. New pins the first feature whose `spec.md` or `plan.md` is
     created after the session started (2 s slack). `/cc-manage` passes the
-    feature itself (an existing one, or New). Phone starts and `/command`
+    feature itself (an existing one, or New). `/command`
     spawns without `feature` track None. **Track feature…** in a live or
     sleeping row's menu changes or clears it; the choice survives Sleep,
     Resume and restarts.
@@ -105,13 +105,6 @@ with a status dot that reflects what the agent is doing right now.
   the local [`/command` endpoint](#command-endpoint). CC updates its own copies
   of the skills after an app update; a copy you edited is left alone.
 - **Light / dark theme** — follows OS by default, toggle in the sidebar.
-- **Remote access from your phone** (opt-in) — a sideloaded Android app shows
-  the same agents and status, opens their terminals, has the same agent menu,
-  adds projects and workspaces, shows diffs and the conversation history,
-  fetches / pulls, and notifies you when an agent needs input. See
-  [Remote access](#remote-access). The phone notifies you when an agent needs
-  input and when it finishes a turn.
-
 ## How status works
 
 On first run the app offers to add lifecycle hooks to `~/.claude/settings.json`.
@@ -165,102 +158,8 @@ folder?" prompt for the project and the session folder (it sets
 missing): Claude shows that prompt even in bypass mode, and a new session would
 otherwise wait on it.
 
-## Remote access
+## Security
 
-Work on this PC's agents from your phone with the **CommandCenter remote** Android app
-(`mobile/`). Remote access is **off by default**.
-
-```
-phone app ──WSS (pinned cert + token)──> Command Center ──> the same ptys / agents
-```
-
-### Reaching the PC
-
-- **Tailscale (recommended).** Install Tailscale on the PC and the phone. The PC
-  gets a stable `100.x.y.z` address that only your devices can reach, so nothing
-  is exposed to the internet. Command Center offers that address first.
-- **Port forwarding.** Forward a TCP port on your router to the PC (default
-  `47820`) and enter your public IP or DDNS name under **Phone connects to**.
-  This puts a server that can type into your terminals on the internet; it is
-  protected by TLS, the token and a lockout (below), but Tailscale is safer.
-
-Windows Firewall asks the first time the server listens: allow **private
-networks** (and public only if you really need it).
-
-### Pairing
-
-1. **Settings → Remote**: turn on **Remote access**. The status line shows
-   where it listens, or why it couldn't (port in use, firewall).
-2. Click **Show pairing QR** and scan it with CommandCenter remote.
-3. The phone connects while its app is open. With the app closed it gets
-   alerts as push notifications instead (see below).
-
-- **Disconnect all** kicks connected phones; they keep their pairing and can
-  reconnect.
-- **Regenerate** creates a new token *and* certificate: every phone is
-  disconnected and must scan the new QR. Use it if a phone is lost or the QR
-  leaked.
-- The pairing survives restarts of both apps. If the PC's address changes (LAN
-  IP, no Tailscale), re-scan the QR.
-
-### Background alerts (Firebase Cloud Messaging)
-
-The phone keeps no connection in the background. When an agent needs input or
-finishes a turn, the PC pushes an alert through Firebase Cloud Messaging (free,
-no billing account needed); tapping it opens that agent. Setup, once:
-
-1. Create a project in the [Firebase console](https://console.firebase.google.com)
-   and add an **Android app** with the id `com.olivier.commandcenter.remote`.
-2. Download `google-services.json` and put it in `mobile/android/app/`
-   (git-ignored), then build and install the app. For release builds, store it
-   base64-encoded in the repo secret `GOOGLE_SERVICES_JSON_BASE64`. Without it
-   the app builds without alerts.
-3. The PC signs pushes with a service account that can **only send**: in
-   Google Cloud Console create a custom role with just
-   `cloudmessaging.messages.create`, grant it to a new service account on the
-   project, and create a JSON key for it. Store the key base64-encoded in the
-   repo secret `FCM_SERVICE_ACCOUNT_BASE64`; release builds bundle it. For a
-   dev run, put it in `bundled/fcm-key.json` (git-ignored).
-4. Open the app on the phone once so it registers, then **Send test**.
-
-Regenerating the pairing clears the phone's registration; it registers again
-the next time it connects.
-
-### Phone or desktop: one has control
-
-An agent's terminal is drawn for one screen size at a time, so one device has
-control of it:
-
-- **Opening an agent on the phone takes control.** Command Center restarts the
-  session (`claude --resume`) at the phone's size, so Claude reprints the
-  conversation at that width and the phone can scroll through it cleanly.
-- The desktop then shows **Working remotely** instead of the terminal, with a
-  **Take over** button that restarts the session at the desktop's size. The
-  phone in turn shows **Working on host** with its own Take over.
-- A restart in the middle of a turn interrupts it: type `continue` to pick it
-  up. A pending permission question is asked again.
-- An agent you haven't sent a prompt to has no session to resume yet: it is
-  just resized and repainted.
-
-### Security model
-
-- **TLS with a pinned self-signed certificate.** The QR carries the
-  certificate's SHA-256 fingerprint; the phone trusts exactly that certificate,
-  no CA, so a man in the middle can't impersonate the PC.
-- **256-bit token, checked before any WebSocket exists.** A wrong token gets
-  HTTP 401; 5 failures from one IP lock it out for 15 minutes (in memory: an app
-  restart resets it). Connections and failures are logged with the IP, never the
-  token.
-- **Token encrypted at rest** — on the PC with the OS keystore (`safeStorage`,
-  DPAPI on Windows), on the phone with the Android Keystore; phone backups are
-  disabled so it can't be restored onto another device.
-- **A leaked QR code equals full access** to your agents. Show it only when
-  pairing; Regenerate if a screenshot of it got out.
-- **Bypass permissions applies to phone-started agents too.** If it's on, an
-  agent started from the phone skips permission prompts (and never raises a
-  needs-input alert for them). Settings → Remote warns when both are on.
-- Remote clients can only start agents in saved projects / workspaces and their
-  registered worktrees, and only run the same guarded git commands as the UI.
 - **Sessions can start and stop other sessions** through the local
   [`/command` endpoint](#command-endpoint) (the `/cc-manage` and
   `/cc-clean-worktrees` skills). That needs a live agent's own secret, so only
@@ -268,9 +167,6 @@ control of it:
   guards listed there. With bypass permissions on, such a session can do this
   without a permission prompt, so the skills ask for confirmation themselves
   and every call is logged.
-
-The phone app itself — building, sideloading and the release keystore — is
-documented in [`mobile/README.md`](mobile/README.md).
 
 ## Stack
 
@@ -309,26 +205,17 @@ Electron, two processes with a curated IPC bridge (`contextIsolation: true`,
     skills call) and `hooks/skillsync.js` (installing the skills in `skills/`).
   - `logger.js` — leveled logger, rotating file at `userData/logs/main.log`
     (`CC_LOG_LEVEL` controls verbosity); renderer logs are forwarded here too.
-  - Remote access: `remoteserver.js` (WSS server, auth at upgrade),
-    `remoteproto.js` (protocol v1 frames + per-connection handler),
-    `remoteauth.js` (token, lockout, pairing code), `remotecert.js` (pinned
-    self-signed cert), `ringbuffer.js` (per-agent scrollback for replay). The
-    protocol contract lives in `test/fixtures/remote-proto/`, shared with the
-    phone app's JS and Kotlin tests.
 - **Renderer** (`renderer/`) — ES modules. `state.js` holds shared state and a
   small pub/sub (`onAgentsChanged`, `onStatusChanged`) so `agents.js` no longer
   imports the sidebar. The renderer is the source of truth for agents: it mirrors
-  the list to main for the phone and runs phone actions (`remote:command`).
+  the list to main for `/command` and runs its actions (`command:run`).
   Pure helpers are isolated for testing: `diff-parse.mjs` (unified-diff parser),
-  `tui-signals.mjs` (terminal-output status classifier), `remote-sync.mjs`
-  (phone snapshot).
-- **Phone app** (`mobile/`) — see [`mobile/README.md`](mobile/README.md).
-
+  `tui-signals.mjs` (terminal-output status classifier), `agent-sync.mjs`
+  (agent-list snapshot).
 ### Testing
 
-Unit tests via Node's built-in runner cover the electron-free modules. The
-remote-access tests need the pure-JS dependencies (`ws`, `selfsigned`), so
-install first — `--ignore-scripts` skips the Electron download and node-pty
+Unit tests via Node's built-in runner cover the electron-free modules.
+Install first — `--ignore-scripts` skips the Electron download and node-pty
 build:
 
 ```bash
@@ -336,8 +223,7 @@ npm ci --ignore-scripts
 npm test        # node --test "test/**/*.test.{js,mjs}"  (Node >= 21)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the suite on every push and pull request,
-plus the phone app's tests and a debug APK build.
+CI (`.github/workflows/ci.yml`) runs the suite on every push and pull request.
 
 ### Releasing
 

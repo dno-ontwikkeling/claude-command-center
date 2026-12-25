@@ -12,7 +12,7 @@ import { syncView } from './view.js';
 import { refreshAllAgentsGit } from './agent-git.mjs';
 import { refreshAllPhases, pinNewAgents } from './phase-cache.mjs';
 import { setStatus } from './agent-status.mjs';
-import { startRemoteSync } from './agents.js';
+import { startAgentSync } from './agents.js';
 import { installGlobalHandlers, log } from './logger.js';
 import './stage.js'; // stage toolbar + find-in-terminal wiring
 import './diff.js'; // GitKraken-style diff viewer wiring
@@ -51,7 +51,7 @@ onAgentsChanged(() => {
 });
 syncView(); // no agent yet: the stage opens on the dashboard
 loadDormant(); // resumable sessions from the previous run, shown as dormant rows
-startRemoteSync(); // first agents snapshot for the phone app, dormant rows included
+startAgentSync(); // first agents snapshot for `/command`, dormant rows included
 refreshProjects().then(() => {
   syncWatch();
   refreshAllPhases(); // sleeping rows from the last run show their phase at once

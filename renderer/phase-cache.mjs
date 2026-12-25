@@ -4,8 +4,8 @@
 // Workflow phase cache. `renderSidebar` rebuilds every row on each poll, so rows
 // and the stage bar paint the phase from this module-level Map (key `cwd|slug`
 // -> the window.api.workflowPhase result, null when there is none) and never
-// fetch on draw. Kept off the agent objects: those are persisted and sent to the
-// phone. `refreshPhase` and `pinNewAgents` update it out-of-band with one
+// fetch on draw. Kept off the agent objects: those are persisted and mirrored
+// to main. `refreshPhase` and `pinNewAgents` update it out-of-band with one
 // request in flight per key (per agent for pins); a trigger that arrives while
 // that request is out is not dropped but runs it once more when it settles, so
 // a step ticked just after a read still shows within about a second.

@@ -19,9 +19,9 @@ test('every ID in renderer/dom.js exists in renderer/index.html', () => {
 
 // The "Track feature" chooser is desktop-only. Every desktop spawn goes through
 // startSession() (renderer/start-session.js); only agents.js (which defines
-// spawn and uses it for resume and for phone and /command spawns) and
+// spawn and uses it for resume and for /command spawns) and
 // start-session.js may call spawn() themselves, and agents.js must never import
-// the chooser: remote spawns run under a 5 s timeout and cannot wait on a modal.
+// the chooser: `/command` spawns run under a 5 s timeout and cannot wait on a modal.
 test('only agents.js and start-session.js call spawn(); agents.js does not import start-session.js', () => {
   const dir = new URL('../renderer/', import.meta.url);
   const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');

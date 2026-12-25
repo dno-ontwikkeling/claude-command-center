@@ -44,8 +44,7 @@ const api = {
   setDocConfig: (opts) => ipcRenderer.invoke('docs:config-set', opts),
   pickDocFolder: (cwd) => ipcRenderer.invoke('docs:pick-folder', cwd),
   gitBranch: (cwd) => ipcRenderer.invoke('git:branch', cwd),
-  gitDeleteBranch: (dir, branch, { noPrompt = false } = {}) =>
-    ipcRenderer.invoke('git:delete-branch', { dir, branch, noPrompt }),
+  gitDeleteBranch: (dir, branch) => ipcRenderer.invoke('git:delete-branch', { dir, branch }),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   openInVS: (cwd) => ipcRenderer.invoke('vs:open', cwd),
   openInVSCode: (cwd) => ipcRenderer.invoke('code:open', cwd),
@@ -74,7 +73,6 @@ const api = {
   // agents
   spawn: (id, cwd, opts) => ipcRenderer.invoke('agent:spawn', { id, cwd, opts }),
   // Restart in place (same id) with new opts; resolves true once running.
-  restart: (id, cwd, opts) => ipcRenderer.invoke('agent:restart', { id, cwd, opts }),
   sendInput: (id, data) => ipcRenderer.send('agent:input', { id, data }),
   resize: (id, cols, rows) => ipcRenderer.send('agent:resize', { id, cols, rows }),
   kill: (id) => ipcRenderer.send('agent:kill', { id }),
@@ -83,8 +81,7 @@ const api = {
   onData: (cb) => ipcRenderer.on('agent:data', (_e, p) => cb(p)),
   onExit: (cb) => ipcRenderer.on('agent:exit', (_e, p) => cb(p)),
   onEvent: (cb) => ipcRenderer.on('agent:event', (_e, p) => cb(p)),
-  onSizeOwner: (cb) => ipcRenderer.on('agent:sizeOwner', (_e, p) => cb(p)),
-  // A project or workspace was added from the phone: re-read the lists.
+  // A project or workspace was added by `/command`: re-read the lists.
   onProjectsChanged: (cb) => ipcRenderer.on('projects:changed', () => cb()),
 
   // default worktree/workspace roots (Settings → General)
@@ -92,16 +89,10 @@ const api = {
   setPathsConfig: (patch) => ipcRenderer.invoke('paths:setConfig', patch),
   pickPathRoot: (key) => ipcRenderer.invoke('paths:pickRoot', key),
 
-  // remote access (phone app)
-  getRemoteConfig: () => ipcRenderer.invoke('remote:getConfig'),
-  setRemoteConfig: (patch) => ipcRenderer.invoke('remote:setConfig', patch),
-  regenerateRemote: () => ipcRenderer.invoke('remote:regenerate'),
-  testRemotePush: () => ipcRenderer.invoke('remote:testPush'),
-  disconnectRemoteClients: () => ipcRenderer.invoke('remote:disconnectAll'),
-  getRemotePairing: () => ipcRenderer.invoke('remote:getPairing'),
-  pushRemoteAgents: (snapshot) => ipcRenderer.send('remote:agents', snapshot),
-  onRemoteCommand: (cb) => ipcRenderer.on('remote:command', (_e, p) => cb(p)),
-  sendRemoteCommandResult: (result) => ipcRenderer.send('remote:command-result', result),
+  // agent mirror + `/command`
+  syncAgents: (list) => ipcRenderer.send('agents:sync', list),
+  onCommand: (cb) => ipcRenderer.on('command:run', (_e, p) => cb(p)),
+  sendCommandResult: (result) => ipcRenderer.send('command:result', result),
 };
 
 contextBridge.exposeInMainWorld('api', api);
